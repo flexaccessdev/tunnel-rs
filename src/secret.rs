@@ -1,7 +1,7 @@
 //! Secret key generation and management commands (iroh).
 
 use anyhow::{Context, Result};
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use iroh::SecretKey;
 use log::info;
 use serde::Serialize;
@@ -60,7 +60,10 @@ fn write_secret_file(path: &Path, secret_content: &str, force: bool) -> Result<(
         );
     }
 
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         std::fs::create_dir_all(parent).context("Failed to create parent directory")?;
     }
 
@@ -144,7 +147,10 @@ mod tests {
         let generated = generate_server_key();
         let secret = load_secret_from_string(&generated.private_key).unwrap();
 
-        assert_eq!(generated.public_key, secret_to_endpoint_id(&secret).to_string());
+        assert_eq!(
+            generated.public_key,
+            secret_to_endpoint_id(&secret).to_string()
+        );
     }
 
     #[test]
@@ -161,13 +167,19 @@ mod tests {
         let file = secret_key_file(&generated);
         let lines: Vec<&str> = file.lines().collect();
 
-        assert_eq!(lines[0], "# tunnel-rs server secret key (iroh endpoint identity)");
+        assert_eq!(
+            lines[0],
+            "# tunnel-rs server secret key (iroh endpoint identity)"
+        );
         assert!(lines[1].starts_with("# Created: "));
         assert_eq!(lines[2], format!("# EndpointId: {}", generated.public_key));
         assert_eq!(lines[3], generated.private_key);
         // The commented file still loads as a key, so it works as an inline secret.
         let secret = load_secret_from_string(&file).unwrap();
-        assert_eq!(secret_to_endpoint_id(&secret).to_string(), generated.public_key);
+        assert_eq!(
+            secret_to_endpoint_id(&secret).to_string(),
+            generated.public_key
+        );
     }
 
     #[test]

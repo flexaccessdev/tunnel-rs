@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use std::net::SocketAddr;
 use std::time::Duration;
-use tokio::net::{lookup_host, TcpStream, UdpSocket};
+use tokio::net::{TcpStream, UdpSocket, lookup_host};
 
 /// Delay between starting connection attempts (Happy Eyeballs style).
 pub const CONNECTION_ATTEMPT_DELAY: Duration = Duration::from_millis(250);
@@ -418,10 +418,11 @@ pub async fn check_source_allowed(source: &str, allowed_networks: &[String]) -> 
     for ip in &source_ips {
         for network_str in allowed_networks {
             if let Ok(network) = network_str.parse::<ipnet::IpNet>()
-                && network.contains(ip) {
-                    allowed = true;
-                    break;
-                }
+                && network.contains(ip)
+            {
+                allowed = true;
+                break;
+            }
         }
         if allowed {
             break;
@@ -458,7 +459,9 @@ where
                 if attempt >= max_attempts {
                     return Err(err);
                 }
-                let multiplier = 1_u64.checked_shl(attempt.saturating_sub(1)).unwrap_or(u64::MAX);
+                let multiplier = 1_u64
+                    .checked_shl(attempt.saturating_sub(1))
+                    .unwrap_or(u64::MAX);
                 let bounded = multiplier.min(BACKOFF_MAX_MULTIPLIER);
                 let delay = Duration::from_millis(base_delay_ms.saturating_mul(bounded));
                 tokio::time::sleep(delay).await;
@@ -672,8 +675,7 @@ mod tests {
 
     #[test]
     fn test_extract_addr_from_source_ipv6() {
-        let result =
-            extract_addr_from_source("tcp://[2600:1f13:adc:a0b1:feb9:cb56:f64e:b6f8]:22");
+        let result = extract_addr_from_source("tcp://[2600:1f13:adc:a0b1:feb9:cb56:f64e:b6f8]:22");
         assert_eq!(
             result.as_deref(),
             Some("[2600:1f13:adc:a0b1:feb9:cb56:f64e:b6f8]:22")
@@ -684,8 +686,7 @@ mod tests {
 
     #[test]
     fn test_extract_host_from_source_ipv6() {
-        let result =
-            extract_host_from_source("tcp://[2600:1f13:adc:a0b1:feb9:cb56:f64e:b6f8]:22");
+        let result = extract_host_from_source("tcp://[2600:1f13:adc:a0b1:feb9:cb56:f64e:b6f8]:22");
         assert_eq!(
             result.as_deref(),
             Some("2600:1f13:adc:a0b1:feb9:cb56:f64e:b6f8")
