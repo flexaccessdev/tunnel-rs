@@ -11,6 +11,6 @@ mod multi_source;
 
 // Re-export public API
 pub use multi_source::{
-    run_multi_source_client, run_multi_source_server, MultiSourceClientConfig,
-    MultiSourceServerConfig,
+    MultiSourceClientConfig, MultiSourceServerConfig, run_multi_source_client,
+    run_multi_source_server,
 };

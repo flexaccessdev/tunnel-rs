@@ -393,7 +393,9 @@ impl ServerConfig {
                 anyhow::bail!("[iroh] Use only one of 'secret' or 'secret_file'.");
             }
             if iroh.authorized_keys.is_some() && iroh.authorized_keys_file.is_some() {
-                anyhow::bail!("[iroh] Use only one of 'authorized_keys' or 'authorized_keys_file'.");
+                anyhow::bail!(
+                    "[iroh] Use only one of 'authorized_keys' or 'authorized_keys_file'."
+                );
             }
             if let Some(ref keys) = iroh.authorized_keys
                 && keys.is_empty()
@@ -499,9 +501,10 @@ pub fn expand_tilde(path: &Path) -> PathBuf {
             return home.join(stripped);
         }
     } else if path_str == "~"
-        && let Some(home) = dirs::home_dir() {
-            return home;
-        }
+        && let Some(home) = dirs::home_dir()
+    {
+        return home;
+    }
     path.to_path_buf()
 }
 
@@ -523,7 +526,12 @@ fn load_config<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
 /// without calling `end()`, so it returns immediately after the closing `}`
 /// without waiting for EOF. This leaves the rest of the stream unconsumed.
 /// Times out after 30 seconds since this is intended for automation/IPC.
-pub async fn parse_config_from_reader<T: for<'de> Deserialize<'de> + Send + 'static, R: std::io::Read + Send + 'static>(reader: R) -> Result<T> {
+pub async fn parse_config_from_reader<
+    T: for<'de> Deserialize<'de> + Send + 'static,
+    R: std::io::Read + Send + 'static,
+>(
+    reader: R,
+) -> Result<T> {
     tokio::time::timeout(
         std::time::Duration::from_secs(30),
         tokio::task::spawn_blocking(move || {
@@ -780,10 +788,9 @@ mod tests {
 
     #[test]
     fn stdin_json_accepts_inline_keys() {
-        let cfg: ClientConfig = serde_json::from_str(
-            r#"{"role":"client","iroh":{"private_key":"ed25519-sec:key"}}"#,
-        )
-        .unwrap();
+        let cfg: ClientConfig =
+            serde_json::from_str(r#"{"role":"client","iroh":{"private_key":"ed25519-sec:key"}}"#)
+                .unwrap();
         assert_eq!(
             cfg.iroh().unwrap().private_key.as_deref(),
             Some("ed25519-sec:key")
@@ -793,6 +800,9 @@ mod tests {
             r#"{"role":"server","iroh":{"authorized_keys":["ed25519-pub:a","ed25519-pub:b c"]}}"#,
         )
         .unwrap();
-        assert_eq!(cfg.iroh().unwrap().authorized_keys.as_ref().unwrap().len(), 2);
+        assert_eq!(
+            cfg.iroh().unwrap().authorized_keys.as_ref().unwrap().len(),
+            2
+        );
     }
 }

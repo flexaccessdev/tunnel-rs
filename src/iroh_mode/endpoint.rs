@@ -5,28 +5,28 @@
 //! startup probe, and the bind-and-come-online policy come from the shared
 //! crate.
 
-use anyhow::{Context, Result};
+use crate::config::{
+    CongestionController, DEFAULT_SEND_WINDOW, DEFAULT_STREAM_RECEIVE_WINDOW, TransportTuning,
+};
 use crate::error::TunnelError;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use anyhow::{Context, Result};
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use flexaccess_iroh::endpoint::{
-    create_endpoint, endpoint_builder, CreatedEndpoint, EndpointOptions, PendingCloses,
+    CreatedEndpoint, EndpointOptions, PendingCloses, create_endpoint, endpoint_builder,
 };
 use futures::StreamExt;
 use iroh::{
-    endpoint::{AckFrequencyConfig, Builder as EndpointBuilder, PathList, QuicTransportConfig},
     Endpoint, EndpointAddr, EndpointId, SecretKey, TransportAddr,
+    endpoint::{AckFrequencyConfig, Builder as EndpointBuilder, PathList, QuicTransportConfig},
 };
-use noq_proto::congestion::{Bbr3Config, ControllerFactory, CubicConfig, NewRenoConfig};
 use log::{info, warn};
-use tokio::task::JoinHandle;
+use noq_proto::congestion::{Bbr3Config, ControllerFactory, CubicConfig, NewRenoConfig};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use crate::config::{
-    CongestionController, TransportTuning, DEFAULT_SEND_WINDOW, DEFAULT_STREAM_RECEIVE_WINDOW,
-};
+use tokio::task::JoinHandle;
 
-pub use flexaccess_iroh::relay::{RelayConfig, RELAY_CONNECT_TIMEOUT};
+pub use flexaccess_iroh::relay::{RELAY_CONNECT_TIMEOUT, RelayConfig};
 
 /// Fixed ALPN protocol identifier for tunnel connections.
 ///
@@ -180,9 +180,17 @@ fn build_quic_transport_config(tuning: &TransportTuning) -> Result<QuicTransport
         };
         transport_config = transport_config.send_window(send_window.into());
 
-        let recv_source = if tuning.receive_window.is_none() { "default" } else { "config" };
+        let recv_source = if tuning.receive_window.is_none() {
+            "default"
+        } else {
+            "config"
+        };
         let send_source = if tuning.send_window.is_none() {
-            if tuning.receive_window.is_none() { "default" } else { "derived" }
+            if tuning.receive_window.is_none() {
+                "default"
+            } else {
+                "derived"
+            }
         } else {
             "config"
         };
@@ -259,9 +267,13 @@ pub async fn create_server_endpoint(
     // The endpoint lives on the process's runtime: a close its creation stops
     // waiting for finishes there by itself.
     let closes = PendingCloses::new();
-    create_endpoint(relay_config, server_builder(relay_config, relay_only, secret, tuning)?, &closes)
-        .await
-        .map_err(|e| TunnelError::connection(e).into())
+    create_endpoint(
+        relay_config,
+        server_builder(relay_config, relay_only, secret, tuning)?,
+        &closes,
+    )
+    .await
+    .map_err(|e| TunnelError::connection(e).into())
 }
 
 /// Create a client endpoint: ephemeral identity, never published (the client
@@ -278,10 +290,13 @@ pub async fn create_client_endpoint(
     // The endpoint lives on the process's runtime: a close its creation stops
     // waiting for finishes there by itself.
     let closes = PendingCloses::new();
-    let CreatedEndpoint { endpoint, .. } =
-        create_endpoint(relay_config, base_builder(relay_config, relay_only, false, tuning)?, &closes)
-            .await
-            .map_err(TunnelError::connection)?;
+    let CreatedEndpoint { endpoint, .. } = create_endpoint(
+        relay_config,
+        base_builder(relay_config, relay_only, false, tuning)?,
+        &closes,
+    )
+    .await
+    .map_err(TunnelError::connection)?;
     Ok(endpoint)
 }
 
@@ -338,7 +353,8 @@ pub async fn connect_to_server(
         Err(TunnelError::connection(anyhow::anyhow!(
             "Failed to connect via any relay: {}",
             last_error.unwrap_or_else(|| "No relay URLs provided".to_string())
-        )).into())
+        ))
+        .into())
     } else {
         // Include relay URLs in EndpointAddr if available, allowing iroh to use
         // the relay for initial connection when iroh discovery is disabled.
@@ -367,11 +383,13 @@ pub async fn connect_to_server(
             Ok(Ok(conn)) => Ok(conn),
             Ok(Err(e)) => Err(TunnelError::connection(
                 anyhow::Error::from(e).context("Failed to connect to server"),
-            ).into()),
+            )
+            .into()),
             Err(_) => Err(TunnelError::connection(anyhow::anyhow!(
                 "Connection timed out after {}s",
                 RELAY_CONNECT_TIMEOUT.as_secs()
-            )).into()),
+            ))
+            .into()),
         }
     }
 }

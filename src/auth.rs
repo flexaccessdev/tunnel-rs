@@ -214,7 +214,11 @@ mod tests {
 
         assert!(
             authorized_keys
-                .verify_proof(&[2; CHALLENGE_LENGTH], &private_key.public_key(), &signature)
+                .verify_proof(
+                    &[2; CHALLENGE_LENGTH],
+                    &private_key.public_key(),
+                    &signature
+                )
                 .unwrap()
                 .is_none()
         );

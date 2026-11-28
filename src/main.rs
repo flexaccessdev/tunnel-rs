@@ -11,18 +11,18 @@ mod net;
 mod secret;
 mod signaling;
 
+use crate::error::{ErrorCategory, TunnelError};
 use ::iroh::SecretKey;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use crate::error::{ErrorCategory, TunnelError};
 
 use crate::config::{
-    expand_tilde, load_client_config, load_server_config, parse_config_from_reader,
-    validate_transport_tuning, ClientConfig, ConfigSource, ServerConfig, TransportTuning,
+    ClientConfig, ConfigSource, ServerConfig, TransportTuning, expand_tilde, load_client_config,
+    load_server_config, parse_config_from_reader, validate_transport_tuning,
 };
 use crate::iroh_mode::endpoint::{
-    load_secret, load_secret_from_string, secret_to_endpoint_id, RelayConfig,
+    RelayConfig, load_secret, load_secret_from_string, secret_to_endpoint_id,
 };
 
 /// Default `env_logger` filter: tunnel-rs's own code at `info`, the noisy
@@ -319,7 +319,11 @@ fn resolve_server_iroh_params(
             .or_else(|| env_var_opt("TUNNEL_RS_AUTHORIZED_KEYS_FILE").map(PathBuf::from))
             .or(cfg.authorized_keys_file.clone())
             .map(AuthorizedKeysSource::File)
-            .or_else(|| cfg.authorized_keys.clone().map(AuthorizedKeysSource::Inline)),
+            .or_else(|| {
+                cfg.authorized_keys
+                    .clone()
+                    .map(AuthorizedKeysSource::Inline)
+            }),
         transport: cfg.transport.clone(),
     }
 }
@@ -429,13 +433,14 @@ async fn resolve_server_config(
 ) -> Result<(ServerConfig, ConfigSource)> {
     let source_count = config.is_some() as u8 + default_config as u8 + config_stdin as u8;
     if source_count > 1 {
-        anyhow::bail!(
-            "Only one of -c/--config, --default-config, or --config-stdin may be used"
-        );
+        anyhow::bail!("Only one of -c/--config, --default-config, or --config-stdin may be used");
     }
 
     if config_stdin {
-        Ok((parse_config_from_reader(std::io::stdin()).await?, ConfigSource::Stdin))
+        Ok((
+            parse_config_from_reader(std::io::stdin()).await?,
+            ConfigSource::Stdin,
+        ))
     } else if let Some(path) = config {
         Ok((load_server_config(Some(&path))?, ConfigSource::File))
     } else if default_config {
@@ -451,16 +456,16 @@ async fn resolve_client_config(
     default_config: bool,
     config_stdin: bool,
 ) -> Result<(ClientConfig, ConfigSource)> {
-    let source_count =
-        config.is_some() as u8 + default_config as u8 + config_stdin as u8;
+    let source_count = config.is_some() as u8 + default_config as u8 + config_stdin as u8;
     if source_count > 1 {
-        anyhow::bail!(
-            "Only one of -c/--config, --default-config, or --config-stdin may be used"
-        );
+        anyhow::bail!("Only one of -c/--config, --default-config, or --config-stdin may be used");
     }
 
     if config_stdin {
-        Ok((parse_config_from_reader(std::io::stdin()).await?, ConfigSource::Stdin))
+        Ok((
+            parse_config_from_reader(std::io::stdin()).await?,
+            ConfigSource::Stdin,
+        ))
     } else if let Some(path) = config {
         Ok((load_client_config(Some(&path))?, ConfigSource::File))
     } else if default_config {
@@ -529,9 +534,12 @@ async fn run_inner() -> Result<()> {
                 authorized_keys,
                 transport,
             } = resolve_server_iroh_params(&command, cfg.iroh());
-            let relay_config =
-                RelayConfig::from_settings(&relay_urls, relay_auth_token, relay_quic_addr_discovery)
-                    .map_err(TunnelError::config)?;
+            let relay_config = RelayConfig::from_settings(
+                &relay_urls,
+                relay_auth_token,
+                relay_quic_addr_discovery,
+            )
+            .map_err(TunnelError::config)?;
             let secret = resolve_iroh_secret(secret, secret_file)?;
             let authorized_keys = authorized_keys.ok_or_else(|| {
                 TunnelError::config(anyhow::anyhow!(
@@ -540,7 +548,8 @@ async fn run_inner() -> Result<()> {
                      or [iroh].authorized_keys."
                 ))
             })?;
-            let authorized_keys = load_authorized_keys(authorized_keys).map_err(TunnelError::config)?;
+            let authorized_keys =
+                load_authorized_keys(authorized_keys).map_err(TunnelError::config)?;
 
             log::info!("Authorized client keys: {}", authorized_keys.len());
             validate_transport_tuning(&transport, "iroh.transport")?;
@@ -580,12 +589,17 @@ async fn run_inner() -> Result<()> {
                 private_key,
                 transport,
             } = resolve_client_iroh_params(&command, cfg.iroh());
-            let relay_config =
-                RelayConfig::from_settings(&relay_urls, relay_auth_token, relay_quic_addr_discovery)
-                    .map_err(TunnelError::config)?;
-            let server_node_id = server_node_id.ok_or_else(|| TunnelError::config(
-                anyhow::anyhow!("server_node_id is required. Provide via --server-node-id or in config file."),
-            ))?;
+            let relay_config = RelayConfig::from_settings(
+                &relay_urls,
+                relay_auth_token,
+                relay_quic_addr_discovery,
+            )
+            .map_err(TunnelError::config)?;
+            let server_node_id = server_node_id.ok_or_else(|| {
+                TunnelError::config(anyhow::anyhow!(
+                    "server_node_id is required. Provide via --server-node-id or in config file."
+                ))
+            })?;
             let source = source.ok_or_else(|| TunnelError::config(
                 anyhow::anyhow!("Source is required. Provide via --source or [iroh].request_source in the config file (e.g., --source tcp://127.0.0.1:22)"),
             ))?;
@@ -601,8 +615,7 @@ async fn run_inner() -> Result<()> {
             })?;
             let private_key = load_private_key(private_key).map_err(TunnelError::config)?;
 
-            validate_transport_tuning(&transport, "iroh.transport")
-                .map_err(TunnelError::config)?;
+            validate_transport_tuning(&transport, "iroh.transport").map_err(TunnelError::config)?;
 
             iroh_mode::run_multi_source_client(iroh_mode::MultiSourceClientConfig {
                 node_id: server_node_id,

@@ -5,17 +5,17 @@
 //! and servers validate requests against allowed CIDR lists.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result};
+use crate::config::TransportTuning;
 use crate::error::TunnelError;
+use crate::net::tune_tcp_stream;
+use anyhow::{Context, Result};
 use iroh::{EndpointId, SecretKey};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
-use crate::config::TransportTuning;
-use crate::net::tune_tcp_stream;
 
 /// Configuration for the multi-source server.
 pub struct MultiSourceServerConfig {
@@ -89,15 +89,12 @@ impl std::fmt::Debug for MultiSourceClientConfig {
     }
 }
 
-use crate::auth::{generate_challenge, AuthorizedKeys, Challenge, ClientAuthKey};
+use crate::auth::{AuthorizedKeys, Challenge, ClientAuthKey, generate_challenge};
 
 use crate::iroh_mode::endpoint::{
     RelayConfig, TUNNEL_ALPN, connect_to_server, create_client_endpoint, create_server_endpoint,
     validate_relay_only, watch_connection_paths,
 };
-use flexaccess_iroh::endpoint::{close_endpoint, CreatedEndpoint, PendingCloses};
-use flexaccess_iroh::relay_failover::fail_over_home_relay;
-use iroh::Endpoint;
 use crate::iroh_mode::helpers::{
     bridge_streams, forward_stream_to_udp_client, forward_stream_to_udp_server,
     forward_udp_to_stream, open_bi_with_retry,
@@ -107,12 +104,15 @@ use crate::net::{
     resolve_listen_addrs, validate_allowed_networks,
 };
 use crate::signaling::{
+    AuthChallenge, AuthInit, AuthRequest, AuthResponse, SourceRequest, SourceResponse,
     decode_auth_challenge, decode_auth_init, decode_auth_request, decode_auth_response,
     decode_source_request, decode_source_response, encode_auth_challenge, encode_auth_init,
     encode_auth_request, encode_auth_response, encode_source_request, encode_source_response,
-    read_length_prefixed, AuthChallenge, AuthInit, AuthRequest, AuthResponse, SourceRequest,
-    SourceResponse,
+    read_length_prefixed,
 };
+use flexaccess_iroh::endpoint::{CreatedEndpoint, PendingCloses, close_endpoint};
+use flexaccess_iroh::relay_failover::fail_over_home_relay;
+use iroh::Endpoint;
 
 /// Default maximum concurrent sessions for multi-source mode.
 const DEFAULT_MAX_SESSIONS: usize = 100;
@@ -316,17 +316,19 @@ async fn handle_multi_source_connection(
             .context("Failed to read auth request")?;
         let request = decode_auth_request(&request_bytes).context("Invalid auth request")?;
 
-        let authorized_comment = match authorized_keys.verify_proof(
-            &challenge,
-            &request.public_key,
-            &request.signature,
-        ) {
-            Ok(result) => result,
-            Err(error) => {
-                log::warn!("Malformed authentication proof from {}: {}", remote_id, error);
-                None
-            }
-        };
+        let authorized_comment =
+            match authorized_keys.verify_proof(&challenge, &request.public_key, &request.signature)
+            {
+                Ok(result) => result,
+                Err(error) => {
+                    log::warn!(
+                        "Malformed authentication proof from {}: {}",
+                        remote_id,
+                        error
+                    );
+                    None
+                }
+            };
         let Some(authorized_comment) = authorized_comment else {
             log::warn!("Invalid public-key authentication proof from {}", remote_id);
             let response = AuthResponse::rejected("Invalid authentication proof");
@@ -335,11 +337,8 @@ async fn handle_multi_source_connection(
             send_stream.finish()?;
             // `finish` only queues the response. Give QUIC time to deliver it
             // before the connection-level auth failure close discards buffers.
-            let _ = tokio::time::timeout(
-                AUTH_REJECTION_DELIVERY_TIMEOUT,
-                send_stream.stopped(),
-            )
-            .await;
+            let _ =
+                tokio::time::timeout(AUTH_REJECTION_DELIVERY_TIMEOUT, send_stream.stopped()).await;
             anyhow::bail!("Invalid authentication proof");
         };
 
@@ -564,17 +563,21 @@ async fn authenticate_connection(
     let encoded = encode_auth_init(&AuthInit::new())?;
     send_stream.write_all(&encoded).await?;
 
-    let challenge_bytes = tokio::time::timeout(AUTH_TIMEOUT, read_length_prefixed(&mut recv_stream))
-        .await
-        .map_err(|_| TunnelError::auth(anyhow::anyhow!("Auth challenge timed out")))?
-        .context("Failed to read auth challenge")?;
+    let challenge_bytes =
+        tokio::time::timeout(AUTH_TIMEOUT, read_length_prefixed(&mut recv_stream))
+            .await
+            .map_err(|_| TunnelError::auth(anyhow::anyhow!("Auth challenge timed out")))?
+            .context("Failed to read auth challenge")?;
     let challenge = decode_auth_challenge(&challenge_bytes).context("Invalid auth challenge")?;
-    let challenge: Challenge = challenge.challenge.try_into().map_err(|challenge: Vec<u8>| {
-        TunnelError::auth(anyhow::anyhow!(
-            "Invalid auth challenge length: expected 32 bytes, got {}",
-            challenge.len()
-        ))
-    })?;
+    let challenge: Challenge = challenge
+        .challenge
+        .try_into()
+        .map_err(|challenge: Vec<u8>| {
+            TunnelError::auth(anyhow::anyhow!(
+                "Invalid auth challenge length: expected 32 bytes, got {}",
+                challenge.len()
+            ))
+        })?;
 
     let request = AuthRequest::new(
         private_key.public_key().to_vec(),
@@ -593,7 +596,9 @@ async fn authenticate_connection(
 
     if !response.accepted {
         let reason = response.reason.unwrap_or_else(|| "Unknown".to_string());
-        return Err(TunnelError::auth(anyhow::anyhow!("Authentication rejected: {}", reason)).into());
+        return Err(
+            TunnelError::auth(anyhow::anyhow!("Authentication rejected: {}", reason)).into(),
+        );
     }
 
     log::info!("Authenticated with server successfully");
