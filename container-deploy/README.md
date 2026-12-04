@@ -11,11 +11,11 @@ files. This page covers only what is specific to containers, and the manifests i
 > [!WARNING]
 > **Pin the image tag.** No backward compatibility is provided before 1.0 (see
 > the [project README](../README.md)), so a moving tag like `:latest` — or even
-> the minor tag `:0.6` — can break a working deployment on the next release.
+> the minor tag `:0.7` — can break a working deployment on the next release.
 > Every example here, including the manifests, uses one immutable reference:
 >
 > ```
-> ghcr.io/flexaccessdev/tunnel-rs:v0.6.0
+> ghcr.io/flexaccessdev/tunnel-rs:v0.7.0
 > ```
 >
 > Change it in one place per deployment and keep client and server on the same
@@ -59,11 +59,13 @@ publishes a port to the host:
 cd container-deploy/docker
 
 # 1. Generate the server key
-docker run --rm ghcr.io/flexaccessdev/tunnel-rs:v0.6.0 \
+docker run --rm ghcr.io/flexaccessdev/tunnel-rs:v0.7.0 \
   generate-server-key > server.key
 
-# 2. Generate a client auth key on the host with the flexaccess-keys CLI
+# 2. Generate the server's auth key and a client auth key on the host with
+#    the flexaccess-keys CLI
 #    (curl -sSL https://flexaccessdev.github.io/flexaccess-keys/install.sh | bash)
+flexaccess-keys generate-auth-key "tunnel server" --output server_auth.key
 flexaccess-keys generate-auth-key "remote client" > client.key
 flexaccess-keys show-auth-key --private-key-file client.key > authorized_keys
 # Copy client.key securely to the client machine.
@@ -71,9 +73,10 @@ flexaccess-keys show-auth-key --private-key-file client.key > authorized_keys
 # 3. Start services
 docker compose up -d
 
-# 4. Read the server EndpointId
-docker compose logs tunnel-server | grep EndpointId
+# 4. Read the server EndpointId and the fingerprint clients pin
+docker compose logs tunnel-server | grep -E 'EndpointId|fingerprint'
 # EndpointId: <SERVER_NODE_ID>
+# Server auth key fingerprint: <SERVER_FINGERPRINT>
 ```
 
 Then, from the remote machine:
@@ -83,6 +86,7 @@ Then, from the remote machine:
 tunnel-rs client \
   --private-key-file ./client.key \
   --server-node-id <SERVER_NODE_ID> \
+  --server-fingerprint <SERVER_FINGERPRINT> \
   --source tcp://web:80 \
   --target 127.0.0.1:8080
 
@@ -90,6 +94,7 @@ tunnel-rs client \
 tunnel-rs client \
   --private-key-file ./client.key \
   --server-node-id <SERVER_NODE_ID> \
+  --server-fingerprint <SERVER_FINGERPRINT> \
   --source tcp://db:5432 \
   --target 127.0.0.1:5432
 
@@ -117,7 +122,9 @@ the client:
 # 1. Generate the server key
 tunnel-rs generate-server-key --output server.key
 
-# 2. Generate a client auth key with the flexaccess-keys CLI
+# 2. Generate the server's auth key and a client auth key with the
+#    flexaccess-keys CLI
+flexaccess-keys generate-auth-key "tunnel server" --output server_auth.key
 flexaccess-keys generate-auth-key "remote client" > client.key
 flexaccess-keys show-auth-key --private-key-file client.key > authorized_keys
 # Copy client.key securely to the client machine.
@@ -125,13 +132,14 @@ flexaccess-keys show-auth-key --private-key-file client.key > authorized_keys
 # 3. Create the secret the deployment mounts
 kubectl create secret generic tunnel-server-secrets \
   --from-file=server.key=./server.key \
+  --from-file=server_auth.key=./server_auth.key \
   --from-file=authorized_keys=./authorized_keys
 
 # 4. Deploy
 kubectl apply -f kubernetes/tunnel-deployment.yaml
 
-# 5. Read the server EndpointId
-kubectl logs -l app=tunnel-server | grep EndpointId
+# 5. Read the server EndpointId and the fingerprint clients pin
+kubectl logs -l app=tunnel-server | grep -E 'EndpointId|fingerprint'
 ```
 
 Then, from your local machine — fully qualified names (`svc.cluster.local`, or
@@ -143,6 +151,7 @@ the server pod and should not depend on its resolver search path:
 tunnel-rs client \
   --private-key-file ./client.key \
   --server-node-id <SERVER_NODE_ID> \
+  --server-fingerprint <SERVER_FINGERPRINT> \
   --source tcp://postgres.database.svc.cluster.local:5432 \
   --target 127.0.0.1:5432
 
@@ -150,6 +159,7 @@ tunnel-rs client \
 tunnel-rs client \
   --private-key-file ./client.key \
   --server-node-id <SERVER_NODE_ID> \
+  --server-fingerprint <SERVER_FINGERPRINT> \
   --source tcp://redis.cache.svc.cluster.local:6379 \
   --target 127.0.0.1:6379
 
@@ -157,6 +167,7 @@ tunnel-rs client \
 tunnel-rs client \
   --private-key-file ./client.key \
   --server-node-id <SERVER_NODE_ID> \
+  --server-fingerprint <SERVER_FINGERPRINT> \
   --source udp://kube-dns.kube-system.svc.cluster.local:53 \
   --target 127.0.0.1:5353
 

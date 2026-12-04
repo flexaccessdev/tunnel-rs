@@ -1,29 +1,34 @@
-//! tunnel-rs Ed25519 challenge-response authentication.
+//! tunnel-rs authentication: flexaccess-iroh's mutual, session-bound ML-DSA-87
+//! transcript under tunnel-rs's own domain-separation context.
 //!
 //! Key management is delegated to the
 //! [flexaccess-keys](https://github.com/flexaccessdev/flexaccess-keys)
-//! repository: the `ed25519-sec:` / `ed25519-pub:` format, key files,
-//! authorized-keys parsing, and the key-generation CLI all live there. This
-//! module owns only tunnel-rs's domain-separated challenge transcript and its
-//! authorization decision.
+//! repository: the `mldsa87-sec:` / `mldsa87-pub:` format, `SHA384:`
+//! fingerprints, key files, authorized-keys parsing, and the key-generation
+//! CLI all live there. The transcript itself — each side signing its
+//! connection's TLS exporter output, on ML-KEM-1024 sessions only — is
+//! [`flexaccess_iroh::auth`]. This module owns only the tunnel-rs context and
+//! the authorization decision.
+//!
+//! On every connection the server proves its key first; the client checks it
+//! against the fingerprint it pinned before it sends anything else, then
+//! proves its own key, which the server must find in its authorized keys.
 
 use std::io::IsTerminal;
 
-use anyhow::Result;
-use flexaccess_keys::{PrivateKey, PublicKey};
+use anyhow::{Context, Result};
+use flexaccess_iroh::auth::{verify_client_session_signature, verify_server_session_signature};
+use flexaccess_iroh::flexaccess_keys::{self, PublicKey};
+use iroh::endpoint::Connection;
 
-pub const CHALLENGE_LENGTH: usize = 32;
-pub const PUBLIC_KEY_LENGTH: usize = flexaccess_keys::KEY_LENGTH;
-pub const SIGNATURE_LENGTH: usize = flexaccess_keys::SIGNATURE_LENGTH;
+pub use flexaccess_iroh::auth::{ClientKey, ServerKey};
+pub use flexaccess_iroh::flexaccess_keys::Fingerprint;
 
-const AUTH_DOMAIN: &[u8] = b"tunnel-rs public-key authentication v1\0";
+/// tunnel-rs's domain-separation context for both proofs, so a proof made for
+/// another program sharing the key format never passes here.
+const AUTH_CONTEXT: &[u8] = b"tunnel-rs-auth-v1";
 
-pub type Challenge = [u8; CHALLENGE_LENGTH];
-pub type PublicKeyBytes = [u8; PUBLIC_KEY_LENGTH];
-pub type SignatureBytes = [u8; SIGNATURE_LENGTH];
-
-/// Ed25519 public keys accepted by the server, bound to the tunnel-rs
-/// transcript.
+/// ML-DSA-87 public keys accepted by the server.
 #[derive(Clone, Default, Debug)]
 pub struct AuthorizedKeys(flexaccess_keys::AuthorizedKeys);
 
@@ -42,71 +47,54 @@ impl AuthorizedKeys {
         self.0.is_empty()
     }
 
-    /// Verify a client's proof of possession.
+    /// Verify a client's proof for `conn`: the presented `public_key` token
+    /// must be authorized and `signature` its proof of this session.
     ///
     /// Returns the authorized-key comment when the proof is valid, `None` for
-    /// an unknown key or invalid signature, and an error for malformed wire
-    /// data.
-    pub fn verify_proof<'a>(
+    /// an unknown key or an invalid proof, and an error for a malformed key.
+    pub fn verify_client<'a>(
         &'a self,
-        challenge: &Challenge,
-        public_key: &[u8],
-        signature: &[u8],
+        conn: &Connection,
+        public_key: &str,
+        signature: &str,
     ) -> Result<Option<&'a str>> {
-        let public_key: PublicKeyBytes = public_key.try_into().map_err(|_| {
-            anyhow::anyhow!(
-                "Ed25519 public key must be exactly {} bytes",
-                PUBLIC_KEY_LENGTH
-            )
-        })?;
-        let signature: SignatureBytes = signature.try_into().map_err(|_| {
-            anyhow::anyhow!(
-                "Ed25519 signature must be exactly {} bytes",
-                SIGNATURE_LENGTH
-            )
-        })?;
-        let public_key = PublicKey::from_bytes(public_key)?;
-
+        let public_key: PublicKey = public_key
+            .parse()
+            .map_err(anyhow::Error::from)
+            .context("Invalid client public key")?;
         let Some(comment) = self.0.comment(&public_key) else {
             return Ok(None);
         };
-        if public_key.verify(&signed_message(challenge), &signature) {
-            Ok(Some(comment))
-        } else {
-            Ok(None)
-        }
+        Ok(
+            verify_client_session_signature(&public_key, AUTH_CONTEXT, conn, signature)
+                .then_some(comment),
+        )
     }
 }
 
-/// Client signing key using the shared key format and tunnel-rs transcript.
-#[derive(Clone)]
-pub struct ClientAuthKey(PrivateKey);
-
-impl From<PrivateKey> for ClientAuthKey {
-    fn from(private_key: PrivateKey) -> Self {
-        Self(private_key)
-    }
+/// The server's proof for `conn`, sent with its public key before anything
+/// else on the connection.
+pub fn sign_server_proof(key: &ServerKey, conn: &Connection) -> Result<String> {
+    key.sign_session(AUTH_CONTEXT, conn)
 }
 
-impl ClientAuthKey {
-    pub fn public_key(&self) -> PublicKeyBytes {
-        self.0.public_key().to_bytes()
-    }
-
-    pub fn sign_challenge(&self, challenge: &Challenge) -> SignatureBytes {
-        self.0.sign(&signed_message(challenge))
-    }
+/// The client's proof for `conn`; send it only once [`verify_server_proof`]
+/// passed.
+pub fn sign_client_proof(key: &ClientKey, conn: &Connection) -> Result<String> {
+    key.sign_session(AUTH_CONTEXT, conn)
 }
 
-impl std::fmt::Debug for ClientAuthKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ClientAuthKey([REDACTED])")
-    }
-}
-
-/// Generate a fresh server challenge for one authentication attempt.
-pub fn generate_challenge() -> Challenge {
-    rand::random()
+/// Whether the server's `public_key` token is the one `pinned` names and
+/// `signature` proves it on `conn`. A malformed key is simply `false`.
+pub fn verify_server_proof(
+    pinned: &Fingerprint,
+    conn: &Connection,
+    public_key: &str,
+    signature: &str,
+) -> bool {
+    public_key.parse::<PublicKey>().is_ok_and(|public_key| {
+        verify_server_session_signature(pinned, &public_key, AUTH_CONTEXT, conn, signature)
+    })
 }
 
 /// Report a generated server identity's public half on stderr unless stdout is
@@ -117,41 +105,41 @@ pub fn report_public_half(line: &str) {
     }
 }
 
-fn signed_message(challenge: &Challenge) -> Vec<u8> {
-    let mut message = Vec::with_capacity(AUTH_DOMAIN.len() + challenge.len());
-    message.extend_from_slice(AUTH_DOMAIN);
-    message.extend_from_slice(challenge);
-    message
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Write;
     use std::time::UNIX_EPOCH;
 
+    use flexaccess_keys::PrivateKey;
+    use iroh::RelayMode;
+    use iroh::endpoint::{Endpoint, presets};
     use tempfile::NamedTempFile;
 
     use super::*;
 
-    fn client(seed: u8) -> ClientAuthKey {
-        PrivateKey::from_seed([seed; PUBLIC_KEY_LENGTH]).into()
+    const ALPN: &[u8] = b"tunnel-rs/test/auth/0";
+
+    fn private_key(seed: u8) -> PrivateKey {
+        PrivateKey::from_seed(&[seed; flexaccess_keys::SEED_LENGTH]).unwrap()
     }
 
     fn private_key_file(seed: u8, comment: &str) -> NamedTempFile {
         let mut file = NamedTempFile::new().unwrap();
-        let content = PrivateKey::from_seed([seed; PUBLIC_KEY_LENGTH])
-            .to_key_file(comment, UNIX_EPOCH)
-            .unwrap();
+        let content = private_key(seed).to_key_file(comment, UNIX_EPOCH).unwrap();
         file.write_all(content.as_bytes()).unwrap();
         file
     }
 
     fn authorized_keys_file(seed: u8, comment: &str) -> NamedTempFile {
         let mut file = NamedTempFile::new().unwrap();
-        let key = PrivateKey::from_seed([seed; PUBLIC_KEY_LENGTH]);
         writeln!(file, "# tunnel-rs clients").unwrap();
         writeln!(file).unwrap();
-        writeln!(file, "{}", key.authorized_key(comment).unwrap()).unwrap();
+        writeln!(
+            file,
+            "{}",
+            private_key(seed).authorized_key(comment).unwrap()
+        )
+        .unwrap();
         file
     }
 
@@ -161,31 +149,110 @@ mod tests {
             .into()
     }
 
-    #[test]
-    fn shared_key_files_authenticate_with_the_tunnel_transcript() {
-        let private_file = private_key_file(42, "alice laptop");
-        let authorized_file = authorized_keys_file(42, "alice laptop");
-        let private_key: ClientAuthKey = flexaccess_keys::load_private_key(private_file.path())
+    async fn endpoint() -> Endpoint {
+        Endpoint::builder(presets::Empty)
+            .relay_mode(RelayMode::Disabled)
+            .crypto_provider(flexaccess_iroh::crypto::crypto_provider())
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+            .await
             .unwrap()
-            .into();
-        let authorized_keys = load_authorized_keys(&authorized_file);
-        let challenge = [7; CHALLENGE_LENGTH];
-        let signature = private_key.sign_challenge(&challenge);
+    }
 
+    /// A connection from `client` to `server`, as both ends see it.
+    async fn connect(client: &Endpoint, server: &Endpoint) -> (Connection, Connection) {
+        let accepting = server.clone();
+        let accept = tokio::spawn(async move { accepting.accept().await.unwrap().await.unwrap() });
+        let dialed = client.connect(server.addr(), ALPN).await.unwrap();
+        (dialed, accept.await.unwrap())
+    }
+
+    /// Key files as the flexaccess-keys CLI writes them authenticate both
+    /// ways over a real connection.
+    #[tokio::test]
+    async fn shared_key_files_authenticate_both_ways() {
+        let client = endpoint().await;
+        let server = endpoint().await;
+        let server_key: ServerKey =
+            flexaccess_keys::load_private_key(private_key_file(1, "tunnel server").path())
+                .unwrap()
+                .into();
+        let client_key: ClientKey =
+            flexaccess_keys::load_private_key(private_key_file(42, "alice laptop").path())
+                .unwrap()
+                .into();
+        let authorized_keys = load_authorized_keys(&authorized_keys_file(42, "alice laptop"));
+        let (dialed, accepted) = connect(&client, &server).await;
+
+        let server_proof = sign_server_proof(&server_key, &accepted).unwrap();
+        assert!(verify_server_proof(
+            &server_key.fingerprint(),
+            &dialed,
+            &server_key.public_str(),
+            &server_proof
+        ));
+
+        let client_proof = sign_client_proof(&client_key, &dialed).unwrap();
         assert_eq!(
             authorized_keys
-                .verify_proof(&challenge, &private_key.public_key(), &signature)
+                .verify_client(&accepted, &client_key.public_str(), &client_proof)
                 .unwrap(),
             Some("alice laptop")
         );
+
+        client.close().await;
+        server.close().await;
+    }
+
+    /// A server proving a key other than the pinned one, a proof made for
+    /// another connection, and a client key not in the authorized keys all
+    /// fail.
+    #[tokio::test]
+    async fn rejects_wrong_pin_other_session_and_unauthorized_key() {
+        let client = endpoint().await;
+        let server = endpoint().await;
+        let server_key = ServerKey::from(private_key(1));
+        let impostor = ServerKey::from(private_key(2));
+        let authorized_keys = load_authorized_keys(&authorized_keys_file(42, "alice"));
+        let (dialed, accepted) = connect(&client, &server).await;
+
+        let impostor_proof = sign_server_proof(&impostor, &accepted).unwrap();
+        assert!(!verify_server_proof(
+            &server_key.fingerprint(),
+            &dialed,
+            &impostor.public_str(),
+            &impostor_proof
+        ));
+
+        let unauthorized = ClientKey::from(private_key(99));
+        let proof = sign_client_proof(&unauthorized, &dialed).unwrap();
+        assert!(
+            authorized_keys
+                .verify_client(&accepted, &unauthorized.public_str(), &proof)
+                .unwrap()
+                .is_none()
+        );
+
+        let alice = ClientKey::from(private_key(42));
+        let proof = sign_client_proof(&alice, &dialed).unwrap();
+        let (_, other_accepted) = connect(&client, &server).await;
+        assert!(
+            authorized_keys
+                .verify_client(&other_accepted, &alice.public_str(), &proof)
+                .unwrap()
+                .is_none()
+        );
+
+        client.close().await;
+        server.close().await;
     }
 
     #[test]
     fn inline_key_file_and_entries_use_the_shared_parser() {
-        let key = PrivateKey::from_seed([42; PUBLIC_KEY_LENGTH]);
+        let key = private_key(42);
         let key_file = key.to_key_file("alice laptop", UNIX_EPOCH).unwrap();
         let entry = key.authorized_key("alice laptop").unwrap().to_string();
-        let private_key: ClientAuthKey =
+        let client_key: ClientKey =
             flexaccess_keys::parse_private_key(&key_file, "[iroh].private_key")
                 .unwrap()
                 .into();
@@ -193,69 +260,9 @@ mod tests {
             flexaccess_keys::parse_authorized_key_entries(&[entry], "[iroh].authorized_keys")
                 .unwrap()
                 .into();
-        let challenge = [11; CHALLENGE_LENGTH];
-        let signature = private_key.sign_challenge(&challenge);
 
         assert_eq!(authorized_keys.len(), 1);
-        assert_eq!(
-            authorized_keys
-                .verify_proof(&challenge, &private_key.public_key(), &signature)
-                .unwrap(),
-            Some("alice laptop")
-        );
-    }
-
-    #[test]
-    fn rejects_signature_for_another_challenge() {
-        let private_key = client(42);
-        let authorized_file = authorized_keys_file(42, "alice");
-        let authorized_keys = load_authorized_keys(&authorized_file);
-        let signature = private_key.sign_challenge(&[1; CHALLENGE_LENGTH]);
-
-        assert!(
-            authorized_keys
-                .verify_proof(
-                    &[2; CHALLENGE_LENGTH],
-                    &private_key.public_key(),
-                    &signature
-                )
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn rejects_proof_from_an_unauthorized_key() {
-        let authorized_file = authorized_keys_file(42, "alice");
-        let authorized_keys = load_authorized_keys(&authorized_file);
-        let unauthorized_key = client(99);
-        let challenge = [3; CHALLENGE_LENGTH];
-        let signature = unauthorized_key.sign_challenge(&challenge);
-
-        assert!(
-            authorized_keys
-                .verify_proof(&challenge, &unauthorized_key.public_key(), &signature)
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn rejects_malformed_proof_lengths() {
-        let authorized_file = authorized_keys_file(42, "alice");
-        let authorized_keys = load_authorized_keys(&authorized_file);
-        let challenge = [0; CHALLENGE_LENGTH];
-
-        assert!(
-            authorized_keys
-                .verify_proof(&challenge, &[0; 31], &[0; 64])
-                .is_err()
-        );
-        assert!(
-            authorized_keys
-                .verify_proof(&challenge, &[0; 32], &[0; 63])
-                .is_err()
-        );
+        assert_eq!(client_key.public_key(), key.public_key());
     }
 
     #[test]

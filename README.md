@@ -35,7 +35,7 @@ Tunnel-rs enables you to forward TCP and UDP traffic between machines without re
 
 ## How It Works
 
-tunnel-rs uses iroh for establishing tunnels, providing NAT traversal with relay fallback, automatic discovery, and client authentication. Clients keep ephemeral iroh identities while proving possession of separately authorized Ed25519 keys, so transport identity and application access control remain independent.
+tunnel-rs uses iroh for establishing tunnels, providing NAT traversal with relay fallback, automatic discovery, and mutual authentication. Every connection between tunnel-rs peers uses the post-quantum ML-KEM-1024 key exchange, and both sides prove ML-DSA-87 keys bound to that connection: the server proves the key its clients pinned by fingerprint, and each client proves a key on the server's authorized list. Clients keep ephemeral iroh identities, so transport identity and application access control remain independent.
 
 ```
 +-----------------+        +-----------------+        +-----------------+        +-----------------+
@@ -49,9 +49,9 @@ tunnel-rs uses iroh for establishing tunnels, providing NAT traversal with relay
 1. **Transport:** Client and server find each other and connect over iroh — see
    [relays and address lookup](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/relays-and-address-lookup.md)
    for discovery, relays, and NAT traversal
-2. **QUIC handshake:** Connection uses the fixed ALPN `mf/4` shared by all peers
-3. **Authentication phase:** Client opens the dedicated auth stream; the server sends a fresh random challenge
-4. **Client proves key possession:** Client signs the domain-separated challenge and sends its public key and signature; the server checks the key against `authorized_keys` and verifies the signature (10s timeout)
+2. **QUIC handshake:** Connection uses the fixed ALPN `mf/4` shared by all peers, over TLS 1.3 with the ML-KEM-1024 key exchange
+3. **Server proves its key:** Client opens the dedicated auth stream; the server sends its ML-DSA-87 public key and a signature over this connection's TLS session. The client checks the key against its pinned `server_fingerprint` and the signature against the session, and closes the connection if either fails — before it sends its own key or any data
+4. **Client proves its key:** Client sends its public key and its own signature over the session; the server checks the key against `authorized_keys` and verifies the signature (10s timeout)
    - *If authentication fails, the connection is closed and steps 5–7 do not occur*
 5. **Source request phase:** Client opens source stream with `SourceRequest`
 6. Server validates source against allowed networks and responds
@@ -144,9 +144,10 @@ and where it lives.
 ## 1. Generate the keys (one-time)
 
 Client key first: the server will not accept a connection until it already holds
-that client's public entry.
+that client's public entry. The server has an authentication key of its own,
+whose fingerprint every client pins.
 
-Client authentication keys are managed by the standalone
+Authentication keys, the client's and the server's, are managed by the standalone
 [`flexaccess-keys`](https://github.com/flexaccessdev/flexaccess-keys) CLI;
 install it with its one-line installer:
 
@@ -171,6 +172,12 @@ cat client.authorized_key >> authorized_keys
 # 3. On the server machine - generate the persistent identity to dial
 tunnel-rs generate-server-key --output ./server.key
 # Output: EndpointId: 2xnbkpbc7izsilvewd7c62w7wnwziacmpfwvhcrya5nt76dqkpga
+
+# 4. On the server machine - generate the server's auth key and print the
+#    fingerprint clients pin
+flexaccess-keys generate-auth-key "tunnel server" --output ./server_auth.key
+flexaccess-keys show-auth-key --private-key-file ./server_auth.key --fingerprint
+# Output: SHA384:<64 base64url characters>
 ```
 
 ## 2. TCP Tunnel (e.g., SSH)
@@ -179,6 +186,7 @@ tunnel-rs generate-server-key --output ./server.key
 ```bash
 tunnel-rs server \
   --secret-file ./server.key \
+  --auth-key-file ./server_auth.key \
   --allowed-tcp 127.0.0.0/8 \
   --authorized-keys-file ./authorized_keys
 ```
@@ -186,6 +194,7 @@ tunnel-rs server \
 Output:
 ```
 EndpointId: 2xnbkpbc7izsilvewd7c62w7wnwziacmpfwvhcrya5nt76dqkpga
+Server auth key fingerprint: SHA384:<64 base64url characters>
 Authorized client keys: 1
 Waiting for clients to connect...
 ```
@@ -194,6 +203,7 @@ Waiting for clients to connect...
 ```bash
 tunnel-rs client \
   --server-node-id <SERVER_ENDPOINT_ID> \
+  --server-fingerprint <SERVER_FINGERPRINT> \
   --source tcp://127.0.0.1:22 \
   --target 127.0.0.1:2222 \
   --private-key-file ./client.key
@@ -207,6 +217,7 @@ Then connect: `ssh -p 2222 user@127.0.0.1`
 ```bash
 tunnel-rs server \
   --secret-file ./server.key \
+  --auth-key-file ./server_auth.key \
   --allowed-udp 127.0.0.0/8 \
   --authorized-keys-file ./authorized_keys
 ```
@@ -215,6 +226,7 @@ tunnel-rs server \
 ```bash
 tunnel-rs client \
   --server-node-id <SERVER_ENDPOINT_ID> \
+  --server-fingerprint <SERVER_FINGERPRINT> \
   --source udp://127.0.0.1:51820 \
   --target 0.0.0.0:51820 \
   --private-key-file ./client.key
@@ -224,17 +236,19 @@ tunnel-rs client \
 
 # Setup
 
-The reference behind [Quick Start](#quick-start). Two unrelated keys are
-involved: the **client authentication key**, which proves who is connecting, and
-the **server identity key**, which gives the server a stable EndpointId to dial.
-The client's comes first, since the server will not accept a connection until it
-already holds that client's public entry.
+The reference behind [Quick Start](#quick-start). Three unrelated keys are
+involved: the **client authentication key**, which proves who is connecting; the
+**server authentication key**, which proves to each client that it reached the
+server it pinned; and the **server identity key**, which gives the server a
+stable EndpointId to dial. The client's comes first, since the server will not
+accept a connection until it already holds that client's public entry.
 
 ## Client Authentication Key
 
-Clients authenticate after the iroh connection is established by signing a fresh
-server challenge with an Ed25519 key. This authentication identity is
-independent of the client's ephemeral iroh EndpointId.
+Clients authenticate after the iroh connection is established by signing the
+connection's TLS session (its exporter output) with an ML-DSA-87 key, once the
+server has proved its own key. This authentication identity is independent of
+the client's ephemeral iroh EndpointId.
 
 Key management lives in the shared
 [`flexaccess-keys`](https://github.com/flexaccessdev/flexaccess-keys)
@@ -252,16 +266,17 @@ flexaccess-keys generate-auth-key "alice laptop" \
   > ~/.config/tunnel-rs/client.key
 flexaccess-keys show-auth-key \
   --private-key-file ~/.config/tunnel-rs/client.key
-# stdout: ed25519-pub:<urlsafe-base64-public-key> alice laptop
+# stdout: mldsa87-pub:<urlsafe-base64-public-key> alice laptop
 ```
 
-The private key file is compact and self-describing:
+The private key file is compact and self-describing. Only the 32-byte seed is
+stored; the 2592-byte public key in the header is what the server authorizes:
 
 ```text
-# Ed25519 authentication key
+# ML-DSA-87 authentication key
 # Created: 2024-09-13T22:22:33Z
-# Public key: ed25519-pub:<urlsafe-base64-public-key> alice laptop
-ed25519-sec:<urlsafe-base64-private-seed>
+# Public key: mldsa87-pub:<urlsafe-base64-public-key> alice laptop
+mldsa87-sec:<urlsafe-base64-private-seed>
 ```
 
 See the shared repository's
@@ -275,8 +290,8 @@ it identifies the client in successful-authentication logs:
 
 ```text
 # Blank lines and comment lines are ignored.
-ed25519-pub:1bhGIken5UAXTkC7cABRzM4cE98xZl3tilGyYZsoyP8 alice laptop
-ed25519-pub:sHMOUCikL2-gX4UbwMCRjOSmdgjhQWCYIqCcP86tGHQ bob workstation
+mldsa87-pub:<urlsafe-base64-public-key> alice laptop
+mldsa87-pub:<urlsafe-base64-public-key> bob workstation
 ```
 
 ### Configuration File
@@ -291,6 +306,39 @@ authorized_keys_file = "/etc/tunnel-rs/authorized_keys"
 ```toml
 [iroh]
 private_key_file = "~/.config/tunnel-rs/client.key"
+```
+
+## Server Authentication Key
+
+Required. On every connection the server proves an ML-DSA-87 key of its own by
+signing the connection's TLS session, before the client sends it anything. Each
+client pins that key by its `SHA384:` fingerprint and closes the connection
+when the server cannot prove it — so a client never reveals its key, its proof,
+or any tunnel data to a peer that is not the server it was configured for, and
+the server's authentication does not rest on iroh's Ed25519 EndpointId. It is
+the same key format as the client's, generated with the same CLI:
+
+```bash
+flexaccess-keys generate-auth-key "tunnel server" --output ./server_auth.key
+flexaccess-keys show-auth-key --private-key-file ./server_auth.key --fingerprint
+# stdout: SHA384:<64 base64url characters>
+```
+
+The server also logs the fingerprint at startup (`Server auth key fingerprint:`).
+Hand it to client operators through a channel you already trust, never from the
+connection being checked. A new server auth key needs every client's
+`server_fingerprint` updated.
+
+**Server** (`server.toml`):
+```toml
+[iroh]
+auth_key_file = "/etc/tunnel-rs/server_auth.key"
+```
+
+**Client** (`client.toml`):
+```toml
+[iroh]
+server_fingerprint = "SHA384:<64 base64url characters>"
 ```
 
 ## Server Identity
@@ -330,7 +378,8 @@ secret_file = "./server.key"
 | `--config-stdin` | false | Read JSON config from stdin for automation/IPC (use `-c` for normal usage) |
 | `--allowed-tcp` | - | Allowed TCP networks in CIDR notation (repeatable) |
 | `--allowed-udp` | - | Allowed UDP networks in CIDR notation (repeatable) |
-| `--authorized-keys-file` | required | Path to SSH-like file containing authorized Ed25519 public keys. Required unless the keys come from `[iroh].authorized_keys_file` or, with `--config-stdin`, an inline `[iroh].authorized_keys` |
+| `--authorized-keys-file` | required | Path to SSH-like file containing authorized ML-DSA-87 public keys. Required unless the keys come from `[iroh].authorized_keys_file` or, with `--config-stdin`, an inline `[iroh].authorized_keys` |
+| `--auth-key-file` | required | Path to the server's ML-DSA-87 auth key, proved to every client (clients pin its fingerprint, logged at startup). Required unless the key comes from `[iroh].auth_key_file` or, with `--config-stdin`, an inline `[iroh].auth_key` |
 | `--max-sessions` | 100 | Maximum concurrent sessions |
 | `--secret-file` | - | Path to secret key file for persistent server identity |
 | `--relay-url` | public | Custom relay server URLs, repeatable: one or more unique URLs (a repeated one is ignored). One works (reduced-redundancy mode, no failover); with two or more the server fails over at runtime onto one that still works. Startup fails if no relay is reachable, or if the endpoint does not come online in time (see the [startup probe policy](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/relays-and-address-lookup.md#custom-relay-validation-the-per-relay-startup-probe)) |
@@ -343,6 +392,7 @@ secret_file = "./server.key"
 | Env Var | Description |
 |---------|-------------|
 | `TUNNEL_RS_AUTHORIZED_KEYS_FILE` | Path to the server authorized-keys file |
+| `TUNNEL_RS_AUTH_KEY_FILE` | Path to the server's ML-DSA-87 auth key |
 | `TUNNEL_RS_SECRET` | Base64-encoded secret key for persistent server identity, either the bare key or a whole generated key file (use this or `--secret-file`) |
 | `TUNNEL_RS_RELAY_AUTH_TOKEN` | Shared bearer token for the custom relays (use this instead of `--relay-auth-token` to keep it out of the process list) |
 
@@ -354,9 +404,10 @@ secret_file = "./server.key"
 | `--default-config` | false | Load config from `~/.config/tunnel-rs/client.toml` |
 | `--config-stdin` | false | Read JSON config from stdin for automation/IPC (use `-c` for normal usage) |
 | `--server-node-id`, `-n` | required | EndpointId of the server |
+| `--server-fingerprint` | required | `SHA384:` fingerprint of the server's auth key; the server must prove that key before the client sends it anything. Required unless set as `[iroh].server_fingerprint` |
 | `--source`, `-s` | required | Source address to request from server (tcp://host:port or udp://host:port) |
 | `--target`, `-t` | required | Local address to listen on |
-| `--private-key-file` | required | Path to compact Ed25519 authentication private key. Required unless the key comes from `[iroh].private_key_file` or, with `--config-stdin`, an inline `[iroh].private_key` |
+| `--private-key-file` | required | Path to the ML-DSA-87 authentication private key. Required unless the key comes from `[iroh].private_key_file` or, with `--config-stdin`, an inline `[iroh].private_key` |
 | `--relay-url` | public | Custom relay server URLs, repeatable; must match the server's list. Startup fails if no relay is reachable, or if the endpoint does not come online in time (see the [startup probe policy](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/relays-and-address-lookup.md#custom-relay-validation-the-per-relay-startup-probe)) |
 | `--relay-auth-token` | - | Shared bearer token for the custom relays; requires `--relay-url` |
 | `--relay-quic-addr-discovery` | true | Whether the custom relays serve QUIC address discovery, all or none; requires `--relay-url`. Set `false` for relays behind a Cloudflare Tunnel or another HTTP-only front, which otherwise delay startup by up to 3 s (see [QUIC address discovery on custom relays](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/relays-and-address-lookup.md#quic-address-discovery-on-custom-relays)) |
@@ -366,14 +417,14 @@ secret_file = "./server.key"
 
 | Env Var | Description |
 |---------|-------------|
-| `TUNNEL_RS_PRIVATE_KEY_FILE` | Path to the compact Ed25519 authentication private key |
+| `TUNNEL_RS_PRIVATE_KEY_FILE` | Path to the ML-DSA-87 authentication private key |
 | `TUNNEL_RS_RELAY_AUTH_TOKEN` | Shared bearer token for the custom relays (use this instead of `--relay-auth-token` to keep it out of the process list) |
 
 ## Configuration Files
 
 Use `--default-config` to load from the default location, or `-c <path>` for a custom path (both TOML). For normal usage, prefer config files so your settings are saved and reusable. The third form, [`--config-stdin`](#json-config-via-stdin), is for automation. Only one of the three may be used at a time. Whichever form you use, `role` (`"server"` or `"client"`) is a required **top-level** field that is checked against the subcommand; every other setting goes under the `[iroh]` section. Unknown keys are rejected, so a typo fails at startup instead of being silently ignored.
 
-> **Security:** In TOML, keys are referenced by path only: `private_key_file`, `authorized_keys_file`, and `secret_file`. Their inline counterparts (`private_key`, `authorized_keys`, `secret`) are rejected in config files and available only through JSON [`--config-stdin`](#json-config-via-stdin) automation — plus `TUNNEL_RS_SECRET` for the server endpoint secret.
+> **Security:** In TOML, keys are referenced by path only: `private_key_file`, `authorized_keys_file`, `auth_key_file`, and `secret_file`. Their inline counterparts (`private_key`, `authorized_keys`, `auth_key`, `secret`) are rejected in config files and available only through JSON [`--config-stdin`](#json-config-via-stdin) automation — plus `TUNNEL_RS_SECRET` for the server endpoint secret.
 
 **Default locations:**
 - Server: `~/.config/tunnel-rs/server.toml`
@@ -394,8 +445,11 @@ secret_file = "./server.key"
 # relay_urls = ["https://relay1.example.com", "https://relay2.example.com"]
 max_sessions = 100
 
-# Ed25519 public keys, one per line with optional trailing comments
+# ML-DSA-87 public keys, one per line with optional trailing comments
 authorized_keys_file = "/etc/tunnel-rs/authorized_keys"
+
+# The server's own ML-DSA-87 auth key; clients pin its fingerprint
+auth_key_file = "/etc/tunnel-rs/server_auth.key"
 
 [iroh.allowed_sources]
 tcp = ["127.0.0.0/8", "192.168.0.0/16"]
@@ -423,11 +477,13 @@ role = "client"
 
 [iroh]
 server_node_id = "2xnbkpbc7izsilvewd7c62w7wnwziacmpfwvhcrya5nt76dqkpga"
+# Fingerprint of the server's auth key, as the server logs it
+server_fingerprint = "SHA384:<64 base64url characters>"
 request_source = "tcp://127.0.0.1:22"
 target = "127.0.0.1:2222"
 # relay_urls = ["https://relay1.example.com", "https://relay2.example.com"]
 
-# Compact Ed25519 authentication private key
+# ML-DSA-87 authentication private key
 private_key_file = "~/.config/tunnel-rs/client.key"
 ```
 
@@ -454,6 +510,7 @@ config = {
     "role": "client",
     "iroh": {
         "server_node_id": "<SERVER_NODE_ID>",
+        "server_fingerprint": "<SERVER_FINGERPRINT>",
         "private_key_file": "/run/secrets/tunnel-rs-client.key",
         "request_source": "tcp://127.0.0.1:22",
         "target": "127.0.0.1:2222",
@@ -493,8 +550,9 @@ client_config = {
     "role": "client",
     "iroh": {
         "server_node_id": "<SERVER_NODE_ID>",
+        "server_fingerprint": "<SERVER_FINGERPRINT>",
         # bare token, or the whole generated key file including its "#" comments
-        "private_key": "ed25519-sec:<urlsafe base64 private seed>",
+        "private_key": "mldsa87-sec:<urlsafe base64 private seed>",
         "request_source": "tcp://127.0.0.1:22",
         "target": "127.0.0.1:2222",
     },
@@ -506,10 +564,12 @@ server_config = {
         # inline endpoint identity, same as TUNNEL_RS_SECRET; bare key or the
         # whole generated key file including its "#" comments
         "secret": "<base64 server secret key>",
+        # the server's auth key: bare token or the whole generated key file
+        "auth_key": "mldsa87-sec:<urlsafe base64 private seed>",
         # one authorized_keys line per element, comments and all
         "authorized_keys": [
-            "ed25519-pub:<urlsafe base64 public key> alice laptop",
-            "ed25519-pub:<urlsafe base64 public key> bob desktop",
+            "mldsa87-pub:<urlsafe base64 public key> alice laptop",
+            "mldsa87-pub:<urlsafe base64 public key> bob desktop",
         ],
         "allowed_sources": {"tcp": ["127.0.0.0/8"]},
     },
@@ -517,8 +577,9 @@ server_config = {
 ```
 
 Each inline field replaces its `_file` counterpart; setting both forms is an
-error. `--private-key-file` / `--authorized-keys-file` on the command line, and
-`TUNNEL_RS_PRIVATE_KEY_FILE` / `TUNNEL_RS_AUTHORIZED_KEYS_FILE` in the
+error. `--private-key-file` / `--authorized-keys-file` / `--auth-key-file` on
+the command line, and `TUNNEL_RS_PRIVATE_KEY_FILE` /
+`TUNNEL_RS_AUTHORIZED_KEYS_FILE` / `TUNNEL_RS_AUTH_KEY_FILE` in the
 environment, still win over the inline config values.
 
 ### Overriding Config Values
@@ -559,9 +620,9 @@ The connection-level receive window uses iroh's default. If `send_window` is omi
 
 ## Utility Commands
 
-### Client authentication keys (flexaccess-keys)
+### Authentication keys (flexaccess-keys)
 
-Client authentication keys are managed by the standalone
+Authentication keys, the clients' and the server's, are managed by the standalone
 [`flexaccess-keys`](https://github.com/flexaccessdev/flexaccess-keys) CLI,
 which provides `generate-auth-key` and `show-auth-key` with the exact behavior
 tunnel-rs's built-in commands used to have (they were removed in 0.6):
@@ -578,10 +639,14 @@ are the reference for the commands and the format:
 ```bash
 flexaccess-keys generate-auth-key "alice laptop" > client.key
 flexaccess-keys show-auth-key --private-key-file client.key >> authorized_keys
+flexaccess-keys generate-auth-key "tunnel server" --output server_auth.key
+flexaccess-keys show-auth-key --private-key-file server_auth.key --fingerprint
 ```
 
-tunnel-rs links against the same crate for parsing and verification, and
-retains only its own domain-separated challenge-response protocol.
+tunnel-rs links against the same crate for parsing and verification. The
+session-bound transcript is
+[flexaccess-iroh's](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/cryptography.md);
+tunnel-rs supplies only its own domain-separation context.
 
 ### generate-server-key
 
@@ -634,10 +699,10 @@ tunnel-rs show-server-id --secret-file ./server.key --json
 
 ## Security
 
-- All traffic is encrypted using QUIC/TLS 1.3
-- The EndpointId is a public key that identifies the server
-- The QUIC ALPN is a fixed value (`mf/4`) shared by all peers; access control is handled by Ed25519 public-key authentication.
-- Clients authenticate immediately after the QUIC connection by signing a fresh random challenge on a dedicated auth stream. The authentication key is independent of the ephemeral iroh client identity.
+- All traffic is encrypted using QUIC/TLS 1.3. Every connection between tunnel-rs peers uses the ML-KEM-1024 key exchange (a server refuses a classical one) and prefers AES-256-GCM; see flexaccess-iroh's [cryptography inventory](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/cryptography.md), which also covers what stays classical (relay TLS)
+- The EndpointId is a public key that addresses the server; authentication does not rest on it
+- The QUIC ALPN is a fixed value (`mf/4`) shared by all peers; access control is handled by mutual ML-DSA-87 public-key authentication.
+- Immediately after the QUIC connection, on a dedicated auth stream, the server proves the key the client pinned by fingerprint, and only then does the client prove its own. Each side signs the connection's TLS exporter output, so a proof verifies on that connection only and cannot be replayed or relayed onto another; both sides refuse a proof made over a session that is not ML-KEM-1024. The client authentication key is independent of the ephemeral iroh client identity.
 - Secret key files are created with `0600` permissions (Unix) and appropriate permissions on Windows
 - Treat endpoint and authentication private-key files like passwords
 
@@ -650,7 +715,7 @@ The client process uses categorized exit codes so wrapper scripts can distinguis
 | 0 | Success | N/A |
 | 1 | General/unexpected error | Use judgment |
 | 2 | Configuration error (invalid arguments, bad key format, missing fields) | No — fix configuration |
-| 3 | Authentication failure (signature rejected, auth timeout) | No — fix credentials |
+| 3 | Authentication failure (client key rejected, server did not prove the pinned key, auth timeout) | No — fix credentials or the pinned fingerprint |
 | 10 | Connection establishment failed (timeout, relay failure, server unreachable) | Only if it worked before |
 | 11 | Connection lost after tunnel was established | Yes — always retry |
 

@@ -1,7 +1,8 @@
 # Expose internal Docker services via tunnel-rs, without publishing any port.
 #
 # Setup walkthrough and client commands: ../README.md#docker
-# Requires server.key and authorized_keys in this directory (step 1-2 there).
+# Requires server.key, server_auth.key and authorized_keys in this directory
+# (steps 1-2 there).
 
 services:
   # Example web service
@@ -18,7 +19,7 @@ services:
 
   # tunnel-rs server - exposes services to authenticated remote peers
   tunnel-server:
-    image: ghcr.io/flexaccessdev/tunnel-rs:v0.6.0
+    image: ghcr.io/flexaccessdev/tunnel-rs:v0.7.0
     command:
       - server
       # Broad defaults so this file starts on any Docker install. Narrow them to
@@ -30,10 +31,13 @@ services:
       - "192.168.0.0/16" # Docker bridge networks
       - --secret-file
       - /secrets/server.key
+      - --auth-key-file
+      - /secrets/server_auth.key
       - --authorized-keys-file
       - /secrets/authorized_keys
     volumes:
       - ./server.key:/secrets/server.key:ro
+      - ./server_auth.key:/secrets/server_auth.key:ro
       - ./authorized_keys:/secrets/authorized_keys:ro
     depends_on:
       - web

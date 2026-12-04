@@ -10,7 +10,8 @@
 #
 # Keys are passed both ways across those configs: the TCP client points at a
 # private-key file while the server and the UDP client carry their keys inline,
-# which stdin configs allow and TOML files do not.
+# which stdin configs allow and TOML files do not. Every client pins the
+# server's auth key by the fingerprint the server logs at startup.
 #
 # then runs a Python echo client against each tunnel client's local port and
 # verifies the payload makes the full round trip: client -> tunnel -> backend
@@ -25,9 +26,10 @@
 # Environment overrides:
 #   TUNNEL_RS_BIN   path to the tunnel-rs binary (default: cargo-built debug binary)
 #   FLEXACCESS_KEYS_BIN
-#                   path to the flexaccess-keys binary used for client
-#                   authentication keys (default: PATH, then a download of the
-#                   pinned release)
+#                   path to the flexaccess-keys binary (v0.0.5 or later) used
+#                   for the ML-DSA-87 authentication keys (default: PATH if it
+#                   is the pinned version, else a download of the pinned
+#                   release)
 #   RELAY_URL       custom relay URLs for both sides, whitespace-separated
 #                   (one alone runs in reduced-redundancy mode, no failover).
 #                   Custom relays disable internet discovery automatically
@@ -273,27 +275,35 @@ PY
 log "Ports: tcp_backend=$TCP_BACKEND udp_backend=$UDP_BACKEND tcp_target=$TCP_TARGET udp_target=$UDP_TARGET"
 
 # ---------------------------------------------------------------------------
-# Server identity + client authentication key
+# Server identity + authentication keys
 # ---------------------------------------------------------------------------
 read -r ENDPOINT_ID SECRET < <(
     "$BIN" generate-server-key --json |
         python3 -c 'import json, sys; value = json.load(sys.stdin); print(value["public_key"], value["private_key"])'
 )
-# Client authentication keys come from the flexaccess-keys CLI. Its own
-# behavior (headers, file modes, JSON shapes, quiet stderr) is covered by the
-# flexaccess-keys repository; here it only supplies the keys.
+# Authentication keys, the server's and the clients', come from the
+# flexaccess-keys CLI. Its own behavior (headers, file modes, JSON shapes,
+# quiet stderr) is covered by the flexaccess-keys repository; here it only
+# supplies the keys.
 source "$SCRIPT_DIR/flexaccess_keys_bin.sh"
 resolve_flexaccess_keys_bin "$WORK"
+"$KEYS_BIN" generate-auth-key "e2e server" > "$WORK/server_auth.key"
 "$KEYS_BIN" generate-auth-key "e2e client" > "$WORK/client.key"
 "$KEYS_BIN" show-auth-key --private-key-file "$WORK/client.key" > "$WORK/authorized_keys"
 "$KEYS_BIN" generate-auth-key "unauthorized e2e client" > "$WORK/unauthorized.key"
 
+# An ML-DSA-87 public key is 2592 bytes: 3456 unpadded base64url characters
+# after the 12-character prefix. The length is checked apart from the regex,
+# since macOS regex repetition counts stop at 255.
 AUTHORIZED_ENTRY="$(<"$WORK/authorized_keys")"
-if [[ ! "$AUTHORIZED_ENTRY" =~ ^ed25519-pub:[A-Za-z0-9_-]{43}\ e2e\ client$ ]]; then
+if [[ ! "$AUTHORIZED_ENTRY" =~ ^(mldsa87-pub:[A-Za-z0-9_-]+)\ e2e\ client$ ]] ||
+    [[ "${#BASH_REMATCH[1]}" -ne 3468 ]]; then
     echo "ERROR: generated authorized-key entry has an unexpected format" >&2
+    echo "       (is FLEXACCESS_KEYS_BIN=$KEYS_BIN older than v0.0.5?)" >&2
     exit 1
 fi
-log "Client authentication keys generated with $("$KEYS_BIN" --version)"
+log "Authentication keys generated with $("$KEYS_BIN" --version)"
+EXPECTED_SERVER_FINGERPRINT="$("$KEYS_BIN" show-auth-key --private-key-file "$WORK/server_auth.key" --fingerprint)"
 
 # Server keys use the same layout: headers above the key, stdout by default.
 "$BIN" generate-server-key > "$WORK/server_stdout.key" 2> "$WORK/server_stdout.id"
@@ -379,8 +389,11 @@ SERVER_CONFIG="$(
         python3 -c '
 import json, sys
 secret = sys.stdin.readline().rstrip("\n")
+with open(sys.argv[3]) as key_file:
+    auth_key = key_file.read()
 iroh = {
     "secret": secret,
+    "auth_key": auth_key,
     "authorized_keys": [sys.argv[1]],
     "allowed_sources": {"tcp": ["127.0.0.0/8"], "udp": ["127.0.0.0/8"]},
 }
@@ -388,13 +401,28 @@ iroh.update(json.loads(sys.stdin.readline()))
 if sys.argv[2]:
     iroh["relay_quic_addr_discovery"] = sys.argv[2] == "true"
 print(json.dumps({"role": "server", "iroh": iroh}))
-' "$AUTHORIZED_ENTRY" "$RELAY_QAD"
+' "$AUTHORIZED_ENTRY" "$RELAY_QAD" "$WORK/server_auth.key"
 )"
 
 log "Starting tunnel-rs server..."
 start_tunnel server "$SERVER_CONFIG" "$WORK/server.log"
 unset SERVER_CONFIG
 wait_for_log "$WORK/server.log" "Waiting for clients to connect" "$READY_TIMEOUT"
+
+# Clients pin the fingerprint the server logs for its auth key: SHA384: and
+# 64 base64url characters, the same one flexaccess-keys prints for the key file.
+SERVER_FINGERPRINT="$(sed -nE 's/.*Server auth key fingerprint: (SHA384:[A-Za-z0-9_-]{64})$/\1/p' \
+    "$WORK/server.log" | head -n 1)"
+if [[ -z "$SERVER_FINGERPRINT" ]]; then
+    echo "ERROR: server did not log its auth key fingerprint" >&2
+    cat "$WORK/server.log" >&2 || true
+    exit 1
+fi
+if [[ "$SERVER_FINGERPRINT" != "$EXPECTED_SERVER_FINGERPRINT" ]]; then
+    echo "ERROR: server logged $SERVER_FINGERPRINT, flexaccess-keys prints $EXPECTED_SERVER_FINGERPRINT" >&2
+    exit 1
+fi
+log "Server auth key fingerprint: $SERVER_FINGERPRINT"
 
 # ---------------------------------------------------------------------------
 # tunnel-rs clients (one per protocol; in-memory JSON configs piped to stdin)
@@ -409,6 +437,7 @@ build_client_config() {
     # other value leaves it to the command line.
     local qad_mode="${6:-config}" qad=""
     [[ "$qad_mode" == "config" ]] && qad="$RELAY_QAD"
+    local fingerprint="${7:-$SERVER_FINGERPRINT}"
     printf '%s\n%s\n' "$ENDPOINT_ID" "$RELAY_CONFIG" |
         python3 -c '
 import json, sys
@@ -416,6 +445,7 @@ protocol, backend_port, target_port = sys.argv[1:4]
 endpoint_id = sys.stdin.readline().rstrip("\n")
 iroh = {
     "server_node_id": endpoint_id,
+    "server_fingerprint": sys.argv[7],
     "request_source": f"{protocol}://127.0.0.1:{backend_port}",
     "target": f"127.0.0.1:{target_port}",
 }
@@ -428,11 +458,12 @@ iroh.update(json.loads(sys.stdin.readline()))
 if sys.argv[6]:
     iroh["relay_quic_addr_discovery"] = sys.argv[6] == "true"
 print(json.dumps({"role": "client", "iroh": iroh}))
-' "$protocol" "$backend_port" "$target_port" "$private_key_file" "$key_mode" "$qad"
+' "$protocol" "$backend_port" "$target_port" "$private_key_file" "$key_mode" "$qad" \
+        "$fingerprint"
 }
 
 UNAUTHORIZED_CONFIG="$(build_client_config tcp "$TCP_BACKEND" "$TCP_TARGET" "$WORK/unauthorized.key")"
-log "Verifying that an unlisted Ed25519 key is rejected..."
+log "Verifying that an unlisted ML-DSA-87 key is rejected..."
 start_tunnel client "$UNAUTHORIZED_CONFIG" "$WORK/client_unauthorized.log"
 UNAUTHORIZED_PID="${PIDS[${#PIDS[@]} - 1]}"
 unset UNAUTHORIZED_CONFIG
@@ -461,6 +492,38 @@ if grep -q "Listening on TCP" "$WORK/client_unauthorized.log"; then
     exit 1
 fi
 log "Unlisted authentication key rejection: PASS"
+
+# A client pinning another fingerprint must refuse the genuine server with the
+# authentication status and never open its listener. The pin is well-formed
+# (48 zero bytes), so this is the proof check failing, not a config error.
+# That the client sends the server nothing first is the shared transcript's
+# property, tested in flexaccess-iroh's e2e (server-pin).
+WRONG_PIN="SHA384:$(printf 'A%.0s' {1..64})"
+WRONG_PIN_CONFIG="$(build_client_config tcp "$TCP_BACKEND" "$TCP_TARGET" "$WORK/client.key" file config "$WRONG_PIN")"
+log "Verifying that a client pinning another server key refuses the server..."
+start_tunnel client "$WRONG_PIN_CONFIG" "$WORK/client_wrong_pin.log"
+WRONG_PIN_PID="${PIDS[${#PIDS[@]} - 1]}"
+unset WRONG_PIN_CONFIG
+set +e
+wait "$WRONG_PIN_PID"
+WRONG_PIN_STATUS=$?
+set -e
+if [[ "$WRONG_PIN_STATUS" -ne 3 ]]; then
+    echo "ERROR: wrong-pin client exited with $WRONG_PIN_STATUS instead of auth status 3" >&2
+    cat "$WORK/client_wrong_pin.log" >&2 || true
+    exit 1
+fi
+if ! grep -q "Server did not prove the key with fingerprint $WRONG_PIN" \
+        "$WORK/client_wrong_pin.log"; then
+    echo "ERROR: wrong-pin client did not report the failed server proof" >&2
+    cat "$WORK/client_wrong_pin.log" >&2 || true
+    exit 1
+fi
+if grep -q "Listening on TCP" "$WORK/client_wrong_pin.log"; then
+    echo "ERROR: client pinning another server key opened a listener" >&2
+    exit 1
+fi
+log "Wrong server pin refused: PASS"
 
 CLIENT_TCP_CONFIG="$(build_client_config tcp "$TCP_BACKEND" "$TCP_TARGET")"
 # The UDP client takes the same key inline, exercising the stdin-only form,

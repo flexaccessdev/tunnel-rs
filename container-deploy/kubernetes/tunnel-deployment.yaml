@@ -28,7 +28,7 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       containers:
         - name: tunnel
-          image: ghcr.io/flexaccessdev/tunnel-rs:v0.6.0
+          image: ghcr.io/flexaccessdev/tunnel-rs:v0.7.0
           # REPLACE the CIDRs below with your cluster's real pod and service
           # ranges: any authorized client can reach every address inside them.
           # The defaults are deliberately broad so this manifest starts anywhere.
@@ -43,6 +43,8 @@ spec:
             - "10.0.0.0/8"      # broad default - narrow to your service CIDR (DNS etc.)
             - --secret-file
             - /secrets/server.key
+            - --auth-key-file
+            - /secrets/server_auth.key
             - --authorized-keys-file
             - /secrets/authorized_keys
             - --max-sessions

@@ -3,8 +3,8 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-/// Version 4: Ed25519 challenge-response authentication.
-pub const IROH_MULTI_VERSION: u16 = 4;
+/// Version 5: mutual ML-DSA-87 authentication bound to the TLS session.
+pub const IROH_MULTI_VERSION: u16 = 5;
 
 /// Maximum length for rejection reason to prevent excessively large messages.
 pub const MAX_REJECT_REASON_LENGTH: usize = 512;
@@ -77,7 +77,7 @@ impl SourceResponse {
     }
 }
 
-/// Client greeting that opens the auth stream before the server challenges it.
+/// Client greeting that opens the auth stream before the server proves its key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthInit {
     pub version: u16,
@@ -97,32 +97,41 @@ impl Default for AuthInit {
     }
 }
 
-/// Fresh authentication challenge sent by the server on the auth stream.
+/// The server's ML-DSA-87 public key and its proof of this session, sent on
+/// the auth stream in answer to [`AuthInit`]. The client checks it against its
+/// pinned fingerprint before sending anything else.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AuthChallenge {
+pub struct ServerProof {
     pub version: u16,
-    pub challenge: Vec<u8>,
+    /// `mldsa87-pub:` token.
+    pub public_key: String,
+    /// Base64url signature of the session binding.
+    pub signature: String,
 }
 
-impl AuthChallenge {
-    pub fn new(challenge: Vec<u8>) -> Self {
+impl ServerProof {
+    pub fn new(public_key: String, signature: String) -> Self {
         Self {
             version: IROH_MULTI_VERSION,
-            challenge,
+            public_key,
+            signature,
         }
     }
 }
 
-/// Ed25519 proof sent by the client after receiving an authentication challenge.
+/// The client's ML-DSA-87 public key and its proof of this session, sent once
+/// the server's proof checked out.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthRequest {
     pub version: u16,
-    pub public_key: Vec<u8>,
-    pub signature: Vec<u8>,
+    /// `mldsa87-pub:` token.
+    pub public_key: String,
+    /// Base64url signature of the session binding.
+    pub signature: String,
 }
 
 impl AuthRequest {
-    pub fn new(public_key: Vec<u8>, signature: Vec<u8>) -> Self {
+    pub fn new(public_key: String, signature: String) -> Self {
         Self {
             version: IROH_MULTI_VERSION,
             public_key,
@@ -167,7 +176,8 @@ impl AuthResponse {
 // Stream-based Encoding/Decoding for Iroh Multi-Source
 // ============================================================================
 
-/// Maximum size for source request/response messages (16KB)
+/// Maximum size of one handshake message (16 KiB). The largest are the two
+/// proofs: an ML-DSA-87 public-key token and signature take about 9.7 KB.
 pub const MAX_SOURCE_MESSAGE_SIZE: usize = 16 * 1024;
 
 // ============================================================================
@@ -274,18 +284,18 @@ pub fn decode_auth_init(data: &[u8]) -> Result<AuthInit> {
     )
 }
 
-/// Encode an AuthChallenge as length-prefixed JSON bytes.
-pub fn encode_auth_challenge(challenge: &AuthChallenge) -> Result<Vec<u8>> {
-    encode_length_prefixed(challenge, "AuthChallenge")
+/// Encode a ServerProof as length-prefixed JSON bytes.
+pub fn encode_server_proof(proof: &ServerProof) -> Result<Vec<u8>> {
+    encode_length_prefixed(proof, "ServerProof")
 }
 
-/// Decode an AuthChallenge from length-prefixed JSON bytes.
-pub fn decode_auth_challenge(data: &[u8]) -> Result<AuthChallenge> {
+/// Decode a ServerProof from length-prefixed JSON bytes.
+pub fn decode_server_proof(data: &[u8]) -> Result<ServerProof> {
     decode_length_prefixed(
         data,
         IROH_MULTI_VERSION,
-        |challenge: &AuthChallenge| challenge.version,
-        "AuthChallenge",
+        |proof: &ServerProof| proof.version,
+        "ServerProof",
     )
 }
 
@@ -471,23 +481,35 @@ mod tests {
         assert_eq!(decoded.version, IROH_MULTI_VERSION);
     }
 
-    #[test]
-    fn test_auth_request_roundtrip() {
-        let req = AuthRequest::new(vec![1; 32], vec![2; 64]);
-        let encoded = encode_auth_request(&req).unwrap();
-        let decoded = decode_auth_request(&encoded).unwrap();
-        assert_eq!(decoded.version, IROH_MULTI_VERSION);
-        assert_eq!(decoded.public_key, vec![1; 32]);
-        assert_eq!(decoded.signature, vec![2; 64]);
+    /// Full-size ML-DSA-87 tokens: a `mldsa87-pub:` key (3468 bytes) and a
+    /// base64url signature (6170 bytes) fit one message.
+    fn ml_dsa_87_sized() -> (String, String) {
+        (
+            format!("mldsa87-pub:{}", "k".repeat(3456)),
+            "s".repeat(6170),
+        )
     }
 
     #[test]
-    fn test_auth_challenge_roundtrip() {
-        let challenge = AuthChallenge::new(vec![3; 32]);
-        let encoded = encode_auth_challenge(&challenge).unwrap();
-        let decoded = decode_auth_challenge(&encoded).unwrap();
+    fn test_auth_request_roundtrip() {
+        let (public_key, signature) = ml_dsa_87_sized();
+        let req = AuthRequest::new(public_key.clone(), signature.clone());
+        let encoded = encode_auth_request(&req).unwrap();
+        let decoded = decode_auth_request(&encoded).unwrap();
         assert_eq!(decoded.version, IROH_MULTI_VERSION);
-        assert_eq!(decoded.challenge, vec![3; 32]);
+        assert_eq!(decoded.public_key, public_key);
+        assert_eq!(decoded.signature, signature);
+    }
+
+    #[test]
+    fn test_server_proof_roundtrip() {
+        let (public_key, signature) = ml_dsa_87_sized();
+        let proof = ServerProof::new(public_key.clone(), signature.clone());
+        let encoded = encode_server_proof(&proof).unwrap();
+        let decoded = decode_server_proof(&encoded).unwrap();
+        assert_eq!(decoded.version, IROH_MULTI_VERSION);
+        assert_eq!(decoded.public_key, public_key);
+        assert_eq!(decoded.signature, signature);
     }
 
     #[test]
