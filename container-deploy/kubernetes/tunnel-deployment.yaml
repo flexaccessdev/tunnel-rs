@@ -43,6 +43,8 @@ spec:
             - "10.0.0.0/8"      # broad default - narrow to your service CIDR (DNS etc.)
             - --secret-file
             - /secrets/server.key
+            - --auth-key-file
+            - /secrets/server_auth.key
             - --authorized-keys-file
             - /secrets/authorized_keys
             - --max-sessions

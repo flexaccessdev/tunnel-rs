@@ -17,12 +17,17 @@ echo client (uv/python)                          echo server (uv/python)
 For both **TCP** and **UDP** it sends a payload to the tunnel client's local
 port and asserts the echo server's reply makes the full round trip.
 
-The script generates the server identity and compact Ed25519 client
-authentication keys, uses Python's `json` module to serialize the runtime
-configurations, and pipes each configuration directly to `--config-stdin`.
-It checks the versioned private-key format, public-key comment, and `0600`
-permissions, and verifies that an unlisted key is rejected with the
-authentication exit code. It also checks that the relay QUIC address
+The script generates the server identity and the ML-DSA-87 authentication
+keys (the server's own and the clients'), uses Python's `json` module to
+serialize the runtime configurations, and pipes each configuration directly to
+`--config-stdin`. Clients pin the server's key by the fingerprint the server
+logs at startup, which must match the one `flexaccess-keys show-auth-key
+--fingerprint` prints for the key file. It checks the server key file headers and `0600`
+permissions and the authorized-key entry format, verifies that an unlisted
+client key is rejected with the authentication exit code, and that a client
+pinning another server key refuses the server with the same exit code without
+opening its listener. That such a client sends the server nothing first is a
+property of the shared auth transcript, tested in flexaccess-iroh's e2e. It also checks that the relay QUIC address
 discovery setting is a config error (exit `2`) without custom relays.
 Authentication key files live only in the
 automatically removed temporary working directory.
@@ -123,6 +128,7 @@ production Cloudflare Tunnel setup that serves the relay over a single TCP port
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `TUNNEL_RS_BIN` | `target/debug/tunnel-rs` | Path to the tunnel-rs binary |
+| `FLEXACCESS_KEYS_BIN` | `flexaccess-keys` on `PATH` if it is the pinned version, else a checksum-verified download of the pinned release | Path to the flexaccess-keys CLI that generates the ML-DSA-87 keys (v0.0.5 or later) |
 | `READY_TIMEOUT` | `60` | Seconds to wait for each process to become ready |
 | `KEEP_LOGS` | `0` | Set to `1` to keep the temporary log directory for inspection; it contains no secret-bearing configs |
 | `RELAY_URL` | _(unset)_ | Fallback custom relays, whitespace-separated, used **only** when no `--relay-url` flag is given (prefer the flag) |

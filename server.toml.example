@@ -66,21 +66,32 @@ max_sessions = 100
 # ============================================================================
 # Authentication (REQUIRED)
 # ============================================================================
-# Clients prove possession of an Ed25519 private key after connecting.
-# Generate a client key, then derive its authorized-key entry separately:
+# Authentication is mutual ML-DSA-87, bound to each connection's TLS session.
+#
+# The server's own auth key (required), proved to every client before the
+# client sends anything. Clients pin its fingerprint, which the server logs at
+# startup ("Server auth key fingerprint:"). Generate it and print the
+# fingerprint with:
+#   flexaccess-keys generate-auth-key "tunnel server" --output server_auth.key
+#   flexaccess-keys show-auth-key --private-key-file server_auth.key --fingerprint
+# Replacing this key means updating every client's server_fingerprint.
+auth_key_file = "/etc/tunnel-rs/server_auth.key"
+
+# Clients prove possession of an ML-DSA-87 private key once the server's proof
+# checked out. Generate a client key, then derive its authorized-key entry:
 #   flexaccess-keys generate-auth-key "alice laptop" > client.key
 #   flexaccess-keys show-auth-key --private-key-file client.key >> authorized_keys
 #
 # Add the entry to the authorized_keys_file below (NOT to this config file).
 # Blank lines and lines starting with # are ignored.
-# File format: ed25519-pub:<unpadded url-safe base64 32-byte public key>[ comment]
+# File format: mldsa87-pub:<unpadded url-safe base64 2592-byte public key>[ comment]
 # Whitespace separates the key from the comment, which runs to end of line.
-# Example: ed25519-pub:1bhGIken5UAXTkC7cABRzM4cE98xZl3tilGyYZsoyP8 alice laptop
 authorized_keys_file = "/etc/tunnel-rs/authorized_keys"
 
-# For automation there is also an inline 'authorized_keys' array holding those
-# same lines, but like 'secret' it is accepted only from a JSON --config-stdin
-# config, never from a config file such as this one.
+# For automation there are also an inline 'auth_key' and an inline
+# 'authorized_keys' array holding those same lines, but like 'secret' they are
+# accepted only from a JSON --config-stdin config, never from a config file
+# such as this one.
 
 # ============================================================================
 # Allowed source networks that clients can request (CIDR notation)

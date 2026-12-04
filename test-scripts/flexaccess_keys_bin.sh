@@ -1,31 +1,36 @@
-# Sourced helper: locate the flexaccess-keys CLI used for client
-# authentication keys, setting KEYS_BIN.
+# Sourced helper: locate the flexaccess-keys CLI used for the ML-DSA-87
+# authentication keys (client and server), setting KEYS_BIN.
 #
-# Resolution order: $FLEXACCESS_KEYS_BIN, PATH, then a download of the pinned
-# release into the work directory passed as $1.
+# Resolution order: $FLEXACCESS_KEYS_BIN as given, then a flexaccess-keys on
+# PATH only if it is the pinned version (a stale install is skipped), then a
+# download of the pinned release into the work directory passed as $1. The
+# pin matches the
+# flexaccess-keys crate tunnel-rs builds against (through flexaccess-iroh), so
+# its SHA384 fingerprints are the ones the server logs.
 
-FLEXACCESS_KEYS_VERSION="v0.0.2"
+FLEXACCESS_KEYS_VERSION="v0.0.5"
 
 resolve_flexaccess_keys_bin() {
     local work="$1"
     if [[ -n "${FLEXACCESS_KEYS_BIN:-}" ]]; then
         KEYS_BIN="$FLEXACCESS_KEYS_BIN"
-    elif command -v flexaccess-keys >/dev/null 2>&1; then
+    elif command -v flexaccess-keys >/dev/null 2>&1 &&
+        [[ "$(flexaccess-keys --version 2>/dev/null)" == "flexaccess-keys ${FLEXACCESS_KEYS_VERSION#v}" ]]; then
         KEYS_BIN="$(command -v flexaccess-keys)"
     else
         local suffix sha256 actual
         case "$(uname -s)-$(uname -m)" in
             Linux-x86_64)
                 suffix="linux-amd64"
-                sha256="b59d6086a9107cd0af8ff560806ec3543e8247e826ec15552834528541c166b3"
+                sha256="1e990d49f2b31b888635620b799750c764c70bcadda4ad1296695793dd43e237"
                 ;;
             Linux-aarch64 | Linux-arm64)
                 suffix="linux-arm64"
-                sha256="72db6893c6acb19ba479a9ba84e2f5cb623e08f58301f5d4d6ffe3ecb2c798cc"
+                sha256="f798a58027744be2623de7347c177f8e099b1445aac8e52d3af535a47c34f9a3"
                 ;;
             Darwin-arm64)
                 suffix="macos-arm64"
-                sha256="38eae62285f53dbd43e1248e01684036313b70c63b949b7b2ba99a0087e18c39"
+                sha256="d1db42b1f0613bf66da4dc257c8a6296df3d08234d1bfefd030a368d65454e45"
                 ;;
             *)
                 echo "ERROR: no flexaccess-keys release binary for $(uname -s)/$(uname -m); set FLEXACCESS_KEYS_BIN" >&2

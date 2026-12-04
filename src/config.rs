@@ -21,8 +21,9 @@ use std::path::{Path, PathBuf};
 ///
 /// Some fields are role-specific (enforced by validate()):
 /// - Server-only: `allowed_sources`, `max_sessions`, `authorized_keys_file`, `authorized_keys`,
-///   `secret`, `secret_file`
-/// - Client-only: `request_source`, `target`, `server_node_id`, `private_key_file`, `private_key`
+///   `auth_key_file`, `auth_key`, `secret`, `secret_file`
+/// - Client-only: `request_source`, `target`, `server_node_id`, `server_fingerprint`,
+///   `private_key_file`, `private_key`
 #[derive(Deserialize, Default, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct IrohConfig {
@@ -51,21 +52,31 @@ pub struct IrohConfig {
     pub relay_quic_addr_discovery: Option<bool>,
     /// NodeId of the server to connect to (client only)
     pub server_node_id: Option<String>,
+    /// `SHA384:` fingerprint of the server's ML-DSA-87 auth key (client only).
+    /// The server must prove that key before the client sends it anything.
+    pub server_fingerprint: Option<String>,
     /// Allowed source networks in CIDR notation (server only).
     /// Clients must request sources within these networks.
     pub allowed_sources: Option<AllowedSources>,
     /// Maximum concurrent sessions (server only, default: 100)
     pub max_sessions: Option<usize>,
-    /// Path to an SSH-style authorized-keys file containing Ed25519 public keys (server only).
+    /// Path to an SSH-style authorized-keys file containing ML-DSA-87 public keys (server only).
     pub authorized_keys_file: Option<PathBuf>,
     /// Inline authorized-keys entries, one per array element (server only).
     /// Same syntax as a line of `authorized_keys_file`. Stdin configs only;
     /// config files must use `authorized_keys_file`.
     pub authorized_keys: Option<Vec<String>>,
-    /// Path to a compact Ed25519 private key (client only).
+    /// Path to the server's ML-DSA-87 auth key, which it proves to every
+    /// client (server only). Clients pin its fingerprint.
+    pub auth_key_file: Option<PathBuf>,
+    /// Inline server ML-DSA-87 auth key (server only).
+    /// Accepts the bare `mldsa87-sec:` token or the whole generated key
+    /// file. Stdin configs only; config files must use `auth_key_file`.
+    pub auth_key: Option<String>,
+    /// Path to the client's ML-DSA-87 auth key (client only).
     pub private_key_file: Option<PathBuf>,
-    /// Inline compact Ed25519 private key (client only).
-    /// Accepts the bare `ed25519-sec:` token or the whole generated key
+    /// Inline client ML-DSA-87 auth key (client only).
+    /// Accepts the bare `mldsa87-sec:` token or the whole generated key
     /// file. Stdin configs only; config files must use `private_key_file`.
     pub private_key: Option<String>,
     /// Source URL to request from server (client only).
@@ -94,6 +105,12 @@ impl IrohConfig {
             anyhow::bail!(
                 "[iroh] Inline 'private_key' is not allowed in config files. \
                  Use 'private_key_file', or pass it in a --config-stdin JSON config."
+            );
+        }
+        if self.auth_key.is_some() {
+            anyhow::bail!(
+                "[iroh] Inline 'auth_key' is not allowed in config files. \
+                 Use 'auth_key_file', or pass it in a --config-stdin JSON config."
             );
         }
         if self.authorized_keys.is_some() {
@@ -402,6 +419,9 @@ impl ServerConfig {
             {
                 anyhow::bail!("[iroh] 'authorized_keys' is empty. List at least one public key.");
             }
+            if iroh.auth_key.is_some() && iroh.auth_key_file.is_some() {
+                anyhow::bail!("[iroh] Use only one of 'auth_key' or 'auth_key_file'.");
+            }
             if iroh.private_key_file.is_some() || iroh.private_key.is_some() {
                 anyhow::bail!("[iroh] 'private_key' / 'private_key_file' are client-only fields.");
             }
@@ -413,6 +433,9 @@ impl ServerConfig {
             }
             if iroh.server_node_id.is_some() {
                 anyhow::bail!("[iroh] 'server_node_id' is a client-only field.");
+            }
+            if iroh.server_fingerprint.is_some() {
+                anyhow::bail!("[iroh] 'server_fingerprint' is a client-only field.");
             }
             if let Some(ref allowed) = iroh.allowed_sources {
                 validate_allowed_sources(allowed)?;
@@ -466,10 +489,16 @@ impl ClientConfig {
                     "[iroh] 'authorized_keys' / 'authorized_keys_file' are server-only fields."
                 );
             }
+            if iroh.auth_key_file.is_some() || iroh.auth_key.is_some() {
+                anyhow::bail!(
+                    "[iroh] 'auth_key' / 'auth_key_file' are server-only fields. \
+                    Clients pin the server's key with 'server_fingerprint'."
+                );
+            }
             if iroh.secret.is_some() || iroh.secret_file.is_some() {
                 anyhow::bail!(
                     "[iroh] 'secret' and 'secret_file' are server-only fields. \
-                    Clients keep ephemeral iroh identities and authenticate with a separate Ed25519 key."
+                    Clients keep ephemeral iroh identities and authenticate with a separate ML-DSA-87 key."
                 );
             }
             if let Some(ref source) = iroh.request_source {
@@ -652,7 +681,7 @@ mod tests {
     #[test]
     fn client_rejects_inline_private_key_from_file() {
         let cfg = client_config_with_iroh(IrohConfig {
-            private_key: Some("ed25519-sec:key".into()),
+            private_key: Some("mldsa87-sec:key".into()),
             ..Default::default()
         });
         let err = cfg.validate(ConfigSource::File).unwrap_err();
@@ -662,7 +691,7 @@ mod tests {
     #[test]
     fn client_allows_inline_private_key_from_stdin() {
         let cfg = client_config_with_iroh(IrohConfig {
-            private_key: Some("ed25519-sec:key".into()),
+            private_key: Some("mldsa87-sec:key".into()),
             ..Default::default()
         });
         assert!(cfg.validate(ConfigSource::Stdin).is_ok());
@@ -671,7 +700,7 @@ mod tests {
     #[test]
     fn client_rejects_both_private_key_forms() {
         let cfg = client_config_with_iroh(IrohConfig {
-            private_key: Some("ed25519-sec:key".into()),
+            private_key: Some("mldsa87-sec:key".into()),
             private_key_file: Some("client.key".into()),
             ..Default::default()
         });
@@ -680,9 +709,51 @@ mod tests {
     }
 
     #[test]
+    fn server_rejects_inline_auth_key_from_file() {
+        let cfg = server_config_with_iroh(IrohConfig {
+            auth_key: Some("mldsa87-sec:key".into()),
+            ..Default::default()
+        });
+        let err = cfg.validate(ConfigSource::File).unwrap_err();
+        assert!(err.to_string().contains("Inline 'auth_key'"));
+        assert!(cfg.validate(ConfigSource::Stdin).is_ok());
+    }
+
+    #[test]
+    fn server_rejects_both_auth_key_forms() {
+        let cfg = server_config_with_iroh(IrohConfig {
+            auth_key: Some("mldsa87-sec:key".into()),
+            auth_key_file: Some("server_auth.key".into()),
+            ..Default::default()
+        });
+        let err = cfg.validate(ConfigSource::Stdin).unwrap_err();
+        assert!(err.to_string().contains("only one of 'auth_key'"));
+    }
+
+    #[test]
+    fn server_rejects_client_server_fingerprint_field() {
+        let cfg = server_config_with_iroh(IrohConfig {
+            server_fingerprint: Some("SHA384:abc".into()),
+            ..Default::default()
+        });
+        let err = cfg.validate(ConfigSource::File).unwrap_err();
+        assert!(err.to_string().contains("client-only"));
+    }
+
+    #[test]
+    fn client_rejects_server_auth_key_field() {
+        let cfg = client_config_with_iroh(IrohConfig {
+            auth_key_file: Some("server_auth.key".into()),
+            ..Default::default()
+        });
+        let err = cfg.validate(ConfigSource::File).unwrap_err();
+        assert!(err.to_string().contains("server-only"));
+    }
+
+    #[test]
     fn server_rejects_inline_authorized_keys_from_file() {
         let cfg = server_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["ed25519-pub:key".into()]),
+            authorized_keys: Some(vec!["mldsa87-pub:key".into()]),
             ..Default::default()
         });
         let err = cfg.validate(ConfigSource::File).unwrap_err();
@@ -692,7 +763,7 @@ mod tests {
     #[test]
     fn server_allows_inline_authorized_keys_from_stdin() {
         let cfg = server_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["ed25519-pub:key".into()]),
+            authorized_keys: Some(vec!["mldsa87-pub:key".into()]),
             ..Default::default()
         });
         assert!(cfg.validate(ConfigSource::Stdin).is_ok());
@@ -701,7 +772,7 @@ mod tests {
     #[test]
     fn server_rejects_both_authorized_keys_forms() {
         let cfg = server_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["ed25519-pub:key".into()]),
+            authorized_keys: Some(vec!["mldsa87-pub:key".into()]),
             authorized_keys_file: Some("authorized_keys".into()),
             ..Default::default()
         });
@@ -722,7 +793,7 @@ mod tests {
     #[test]
     fn server_rejects_client_inline_private_key() {
         let cfg = server_config_with_iroh(IrohConfig {
-            private_key: Some("ed25519-sec:key".into()),
+            private_key: Some("mldsa87-sec:key".into()),
             ..Default::default()
         });
         let err = cfg.validate(ConfigSource::Stdin).unwrap_err();
@@ -732,7 +803,7 @@ mod tests {
     #[test]
     fn client_rejects_server_inline_authorized_keys() {
         let cfg = client_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["ed25519-pub:key".into()]),
+            authorized_keys: Some(vec!["mldsa87-pub:key".into()]),
             ..Default::default()
         });
         let err = cfg.validate(ConfigSource::Stdin).unwrap_err();
@@ -789,15 +860,15 @@ mod tests {
     #[test]
     fn stdin_json_accepts_inline_keys() {
         let cfg: ClientConfig =
-            serde_json::from_str(r#"{"role":"client","iroh":{"private_key":"ed25519-sec:key"}}"#)
+            serde_json::from_str(r#"{"role":"client","iroh":{"private_key":"mldsa87-sec:key"}}"#)
                 .unwrap();
         assert_eq!(
             cfg.iroh().unwrap().private_key.as_deref(),
-            Some("ed25519-sec:key")
+            Some("mldsa87-sec:key")
         );
 
         let cfg: ServerConfig = serde_json::from_str(
-            r#"{"role":"server","iroh":{"authorized_keys":["ed25519-pub:a","ed25519-pub:b c"]}}"#,
+            r#"{"role":"server","iroh":{"authorized_keys":["mldsa87-pub:a","mldsa87-pub:b c"]}}"#,
         )
         .unwrap();
         assert_eq!(

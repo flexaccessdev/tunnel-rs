@@ -15,6 +15,7 @@ use crate::error::{ErrorCategory, TunnelError};
 use ::iroh::SecretKey;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use flexaccess_iroh::flexaccess_keys;
 use std::path::PathBuf;
 
 use crate::config::{
@@ -96,9 +97,14 @@ enum Command {
         #[arg(long)]
         relay_only: bool,
 
-        /// Path to an SSH-like file containing authorized Ed25519 public keys.
+        /// Path to an SSH-like file containing authorized ML-DSA-87 public keys.
         #[arg(long, value_name = "FILE")]
         authorized_keys_file: Option<PathBuf>,
+
+        /// Path to the server's ML-DSA-87 auth key, proved to every client.
+        /// Clients pin its fingerprint, which the server logs at startup.
+        #[arg(long, value_name = "FILE")]
+        auth_key_file: Option<PathBuf>,
     },
     /// Run as client (connects to server and exposes local port)
     #[command(arg_required_else_help = true)]
@@ -118,6 +124,12 @@ enum Command {
         /// EndpointId of the server to connect to
         #[arg(short = 'n', long)]
         server_node_id: Option<String>,
+
+        /// Fingerprint (SHA384:...) of the server's ML-DSA-87 auth key, as the
+        /// server logs it. The server must prove that key before the client
+        /// sends it anything.
+        #[arg(long, value_name = "FINGERPRINT")]
+        server_fingerprint: Option<String>,
 
         /// Source address to request from server (tcp://host:port or udp://host:port)
         /// The server must have this in its --allowed-tcp or --allowed-udp list
@@ -149,7 +161,7 @@ enum Command {
         #[arg(long)]
         relay_only: bool,
 
-        /// Path to the compact tunnel-rs Ed25519 private key used for authentication.
+        /// Path to the client's ML-DSA-87 auth key (flexaccess-keys format).
         #[arg(long)]
         private_key_file: Option<PathBuf>,
     },
@@ -197,18 +209,19 @@ fn normalize_optional_endpoint(value: Option<String>) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// Where the server reads the Ed25519 public keys it accepts from.
+/// Where the server reads the ML-DSA-87 public keys it accepts from.
 enum AuthorizedKeysSource {
     File(PathBuf),
     /// Inline entries from a `--config-stdin` config.
     Inline(Vec<String>),
 }
 
-/// Where the client reads its Ed25519 authentication key from.
+/// Where an ML-DSA-87 auth key (the client's, or the server's own) is read
+/// from.
 enum PrivateKeySource {
     File(PathBuf),
-    /// Inline key from a `--config-stdin` config.
-    Inline(String),
+    /// Inline key from a `--config-stdin` config, and the field it came from.
+    Inline(String, &'static str),
 }
 
 /// Load the server's authorized keys, rejecting a source that holds none.
@@ -228,20 +241,26 @@ fn load_authorized_keys(source: AuthorizedKeysSource) -> Result<auth::Authorized
         }
     };
     if keys.is_empty() {
-        anyhow::bail!("No Ed25519 public keys found in {}", origin);
+        anyhow::bail!("No ML-DSA-87 public keys found in {}", origin);
     }
     Ok(keys.into())
 }
 
-/// Load the client's authentication private key.
-fn load_private_key(source: PrivateKeySource) -> Result<auth::ClientAuthKey> {
-    let key = match source {
+/// Load an ML-DSA-87 auth key.
+fn load_private_key(source: PrivateKeySource) -> Result<flexaccess_keys::PrivateKey> {
+    Ok(match source {
         PrivateKeySource::File(path) => flexaccess_keys::load_private_key(&expand_tilde(&path))?,
-        PrivateKeySource::Inline(key) => {
-            flexaccess_keys::parse_private_key(&key, "[iroh].private_key")?
-        }
-    };
-    Ok(key.into())
+        PrivateKeySource::Inline(key, origin) => flexaccess_keys::parse_private_key(&key, origin)?,
+    })
+}
+
+/// Parse the server fingerprint a client pins.
+fn parse_server_fingerprint(value: &str) -> Result<auth::Fingerprint> {
+    value
+        .trim()
+        .parse()
+        .map_err(anyhow::Error::from)
+        .context("Invalid server fingerprint (expected SHA384:...)")
 }
 
 /// Resolved server parameters from the CLI and the `[iroh]` config section.
@@ -256,14 +275,17 @@ struct ServerIrohParams {
     relay_auth_token: Option<String>,
     relay_quic_addr_discovery: Option<bool>,
     authorized_keys: Option<AuthorizedKeysSource>,
+    auth_key: Option<PrivateKeySource>,
     transport: TransportTuning,
 }
 
 /// Resolve iroh server parameters from CLI and config.
-/// Env vars take precedence over config for sensitive fields.
+/// Env vars, read through `env`, take precedence over config for sensitive
+/// fields.
 fn resolve_server_iroh_params(
     cli: &Command,
     iroh_cfg: Option<&crate::config::IrohConfig>,
+    env: impl Fn(&str) -> Option<String>,
 ) -> ServerIrohParams {
     let cfg = iroh_cfg.cloned().unwrap_or_default();
     let cfg_allowed = cfg.allowed_sources.clone().unwrap_or_default();
@@ -277,13 +299,14 @@ fn resolve_server_iroh_params(
         relay_auth_token,
         relay_quic_addr_discovery,
         authorized_keys_file,
+        auth_key_file,
         ..
     } = cli
     else {
         unreachable!("resolve_server_iroh_params called with non-server command");
     };
 
-    let env_secret = env_var_opt("TUNNEL_RS_SECRET");
+    let env_secret = env("TUNNEL_RS_SECRET");
     let (secret, secret_file) = if env_secret.is_some() || secret_file.is_some() {
         (env_secret, secret_file.clone())
     } else {
@@ -311,18 +334,28 @@ fn resolve_server_iroh_params(
         },
         relay_auth_token: relay_auth_token
             .clone()
-            .or_else(|| env_var_opt("TUNNEL_RS_RELAY_AUTH_TOKEN"))
+            .or_else(|| env("TUNNEL_RS_RELAY_AUTH_TOKEN"))
             .or(cfg.relay_auth_token.clone()),
         relay_quic_addr_discovery: relay_quic_addr_discovery.or(cfg.relay_quic_addr_discovery),
         authorized_keys: authorized_keys_file
             .clone()
-            .or_else(|| env_var_opt("TUNNEL_RS_AUTHORIZED_KEYS_FILE").map(PathBuf::from))
+            .or_else(|| env("TUNNEL_RS_AUTHORIZED_KEYS_FILE").map(PathBuf::from))
             .or(cfg.authorized_keys_file.clone())
             .map(AuthorizedKeysSource::File)
             .or_else(|| {
                 cfg.authorized_keys
                     .clone()
                     .map(AuthorizedKeysSource::Inline)
+            }),
+        auth_key: auth_key_file
+            .clone()
+            .or_else(|| env("TUNNEL_RS_AUTH_KEY_FILE").map(PathBuf::from))
+            .or(cfg.auth_key_file.clone())
+            .map(PrivateKeySource::File)
+            .or_else(|| {
+                cfg.auth_key
+                    .clone()
+                    .map(|key| PrivateKeySource::Inline(key, "[iroh].auth_key"))
             }),
         transport: cfg.transport.clone(),
     }
@@ -332,6 +365,7 @@ fn resolve_server_iroh_params(
 /// CLI values take precedence over config file values.
 struct ClientIrohParams {
     server_node_id: Option<String>,
+    server_fingerprint: Option<String>,
     source: Option<String>,
     target: Option<String>,
     relay_urls: Vec<String>,
@@ -351,6 +385,7 @@ fn resolve_client_iroh_params(
 
     let Command::Client {
         server_node_id,
+        server_fingerprint,
         source,
         target,
         relay_urls,
@@ -365,6 +400,9 @@ fn resolve_client_iroh_params(
 
     ClientIrohParams {
         server_node_id: server_node_id.clone().or(cfg.server_node_id.clone()),
+        server_fingerprint: server_fingerprint
+            .clone()
+            .or(cfg.server_fingerprint.clone()),
         source: normalize_optional_endpoint(source.clone())
             .or_else(|| normalize_optional_endpoint(cfg.request_source.clone())),
         target: target.clone().or(cfg.target.clone()),
@@ -383,7 +421,11 @@ fn resolve_client_iroh_params(
             .or_else(|| env_var_opt("TUNNEL_RS_PRIVATE_KEY_FILE").map(PathBuf::from))
             .or(cfg.private_key_file.clone())
             .map(PrivateKeySource::File)
-            .or_else(|| cfg.private_key.clone().map(PrivateKeySource::Inline)),
+            .or_else(|| {
+                cfg.private_key
+                    .clone()
+                    .map(|key| PrivateKeySource::Inline(key, "[iroh].private_key"))
+            }),
         transport: cfg.transport.clone(),
     }
 }
@@ -532,8 +574,9 @@ async fn run_inner() -> Result<()> {
                 relay_auth_token,
                 relay_quic_addr_discovery,
                 authorized_keys,
+                auth_key,
                 transport,
-            } = resolve_server_iroh_params(&command, cfg.iroh());
+            } = resolve_server_iroh_params(&command, cfg.iroh(), env_var_opt);
             let relay_config = RelayConfig::from_settings(
                 &relay_urls,
                 relay_auth_token,
@@ -550,6 +593,16 @@ async fn run_inner() -> Result<()> {
             })?;
             let authorized_keys =
                 load_authorized_keys(authorized_keys).map_err(TunnelError::config)?;
+            let auth_key = auth_key.ok_or_else(|| {
+                TunnelError::config(anyhow::anyhow!(
+                    "The server proves an ML-DSA-87 auth key to every client: \
+                     provide --auth-key-file, TUNNEL_RS_AUTH_KEY_FILE, \
+                     [iroh].auth_key_file, or [iroh].auth_key."
+                ))
+            })?;
+            let auth_key = load_private_key(auth_key)
+                .map_err(TunnelError::config)?
+                .into();
 
             log::info!("Authorized client keys: {}", authorized_keys.len());
             validate_transport_tuning(&transport, "iroh.transport")?;
@@ -561,6 +614,7 @@ async fn run_inner() -> Result<()> {
                 secret,
                 relay_config,
                 relay_only: *relay_only,
+                auth_key,
                 authorized_keys,
                 transport,
             })
@@ -581,6 +635,7 @@ async fn run_inner() -> Result<()> {
 
             let ClientIrohParams {
                 server_node_id,
+                server_fingerprint,
                 source,
                 target,
                 relay_urls,
@@ -600,6 +655,15 @@ async fn run_inner() -> Result<()> {
                     "server_node_id is required. Provide via --server-node-id or in config file."
                 ))
             })?;
+            let server_fingerprint = server_fingerprint.ok_or_else(|| {
+                TunnelError::config(anyhow::anyhow!(
+                    "server_fingerprint is required: the fingerprint of the server's auth key, \
+                     as the server logs it. Provide via --server-fingerprint or \
+                     [iroh].server_fingerprint."
+                ))
+            })?;
+            let server_fingerprint =
+                parse_server_fingerprint(&server_fingerprint).map_err(TunnelError::config)?;
             let source = source.ok_or_else(|| TunnelError::config(
                 anyhow::anyhow!("Source is required. Provide via --source or [iroh].request_source in the config file (e.g., --source tcp://127.0.0.1:22)"),
             ))?;
@@ -613,12 +677,15 @@ async fn run_inner() -> Result<()> {
                      or [iroh].private_key."
                 ))
             })?;
-            let private_key = load_private_key(private_key).map_err(TunnelError::config)?;
+            let private_key = load_private_key(private_key)
+                .map_err(TunnelError::config)?
+                .into();
 
             validate_transport_tuning(&transport, "iroh.transport").map_err(TunnelError::config)?;
 
             iroh_mode::run_multi_source_client(iroh_mode::MultiSourceClientConfig {
                 node_id: server_node_id,
+                server_fingerprint,
                 source,
                 target,
                 relay_config,
@@ -656,6 +723,48 @@ mod tests {
         let mut argv = vec!["tunnel-rs", "client", "--relay-url", RELAY];
         argv.extend_from_slice(extra);
         Args::parse_from(argv).command
+    }
+
+    #[test]
+    fn server_fingerprint_parses_only_sha384() {
+        let key = flexaccess_keys::PrivateKey::generate().unwrap();
+        let fingerprint = key.public_key().fingerprint();
+        let parsed = parse_server_fingerprint(&format!(" {fingerprint}\n")).unwrap();
+        assert!(parsed.matches(&key.public_key()));
+
+        assert!(parse_server_fingerprint("SHA256:abc").is_err());
+        assert!(parse_server_fingerprint(&key.public_key().to_token()).is_err());
+    }
+
+    #[test]
+    fn server_auth_key_cli_overrides_env_overrides_config() {
+        let cfg: crate::config::IrohConfig =
+            toml::from_str("auth_key_file = \"from_config.key\"").unwrap();
+        let server = |extra: &[&str]| {
+            let mut argv = vec!["tunnel-rs", "server", "--allowed-tcp", "127.0.0.0/8"];
+            argv.extend_from_slice(extra);
+            Args::parse_from(argv).command
+        };
+
+        // The caller's own environment never leaks into the test.
+        let no_env = |_: &str| None;
+        let env = |name: &str| (name == "TUNNEL_RS_AUTH_KEY_FILE").then(|| "from_env.key".into());
+
+        let params = resolve_server_iroh_params(&server(&[]), Some(&cfg), no_env);
+        assert!(
+            matches!(params.auth_key, Some(PrivateKeySource::File(path)) if path.as_os_str() == "from_config.key")
+        );
+
+        let params = resolve_server_iroh_params(&server(&[]), Some(&cfg), env);
+        assert!(
+            matches!(params.auth_key, Some(PrivateKeySource::File(path)) if path.as_os_str() == "from_env.key")
+        );
+
+        let cli = server(&["--auth-key-file", "from_cli.key"]);
+        let params = resolve_server_iroh_params(&cli, Some(&cfg), env);
+        assert!(
+            matches!(params.auth_key, Some(PrivateKeySource::File(path)) if path.as_os_str() == "from_cli.key")
+        );
     }
 
     #[test]

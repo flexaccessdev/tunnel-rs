@@ -32,7 +32,10 @@ pub struct MultiSourceServerConfig {
     pub relay_config: RelayConfig,
     /// Whether to use relay-only mode (disables direct P2P).
     pub relay_only: bool,
-    /// Ed25519 public keys authorized to authenticate clients.
+    /// ML-DSA-87 key the server proves to every client, which pins its
+    /// fingerprint. **Sensitive field - Debug shows only the fingerprint.**
+    pub auth_key: crate::auth::ServerKey,
+    /// ML-DSA-87 public keys authorized to authenticate clients.
     pub authorized_keys: crate::auth::AuthorizedKeys,
     /// Transport layer tuning (congestion control, buffer sizes).
     pub transport: TransportTuning,
@@ -49,6 +52,7 @@ impl std::fmt::Debug for MultiSourceServerConfig {
             // relay auth token.
             .field("relay_config", &self.relay_config)
             .field("relay_only", &self.relay_only)
+            .field("auth_key", &self.auth_key)
             .field("authorized_keys", &self.authorized_keys)
             .field("transport", &self.transport)
             .finish()
@@ -68,8 +72,11 @@ pub struct MultiSourceClientConfig {
     pub relay_config: RelayConfig,
     /// Whether to use relay-only mode (disables direct P2P).
     pub relay_only: bool,
-    /// Ed25519 key used only for application authentication.
-    pub private_key: crate::auth::ClientAuthKey,
+    /// Fingerprint of the server's ML-DSA-87 key: the server must prove that
+    /// key before the client sends it anything.
+    pub server_fingerprint: crate::auth::Fingerprint,
+    /// ML-DSA-87 key used only for application authentication.
+    pub private_key: crate::auth::ClientKey,
     /// Transport layer tuning (congestion control, buffer sizes).
     pub transport: TransportTuning,
 }
@@ -83,13 +90,17 @@ impl std::fmt::Debug for MultiSourceClientConfig {
             // Redacts the relay auth token; see `RelayConfig`'s Debug impl.
             .field("relay_config", &self.relay_config)
             .field("relay_only", &self.relay_only)
+            .field("server_fingerprint", &self.server_fingerprint)
             .field("private_key", &self.private_key)
             .field("transport", &self.transport)
             .finish()
     }
 }
 
-use crate::auth::{AuthorizedKeys, Challenge, ClientAuthKey, generate_challenge};
+use crate::auth::{
+    AuthorizedKeys, ClientKey, Fingerprint, ServerKey, sign_client_proof, sign_server_proof,
+    verify_server_proof,
+};
 
 use crate::iroh_mode::endpoint::{
     RelayConfig, TUNNEL_ALPN, connect_to_server, create_client_endpoint, create_server_endpoint,
@@ -104,10 +115,10 @@ use crate::net::{
     resolve_listen_addrs, validate_allowed_networks,
 };
 use crate::signaling::{
-    AuthChallenge, AuthInit, AuthRequest, AuthResponse, SourceRequest, SourceResponse,
-    decode_auth_challenge, decode_auth_init, decode_auth_request, decode_auth_response,
-    decode_source_request, decode_source_response, encode_auth_challenge, encode_auth_init,
-    encode_auth_request, encode_auth_response, encode_source_request, encode_source_response,
+    AuthInit, AuthRequest, AuthResponse, ServerProof, SourceRequest, SourceResponse,
+    decode_auth_init, decode_auth_request, decode_auth_response, decode_server_proof,
+    decode_source_request, decode_source_response, encode_auth_init, encode_auth_request,
+    encode_auth_response, encode_server_proof, encode_source_request, encode_source_response,
     read_length_prefixed,
 };
 use flexaccess_iroh::endpoint::{CreatedEndpoint, PendingCloses, close_endpoint};
@@ -129,6 +140,10 @@ const AUTH_FAILED_CODE: u32 = 1;
 /// Connection close code for authentication timeout (no auth within deadline).
 const AUTH_TIMEOUT_CODE: u32 = 2;
 
+/// Connection close code a client uses when the server's proof does not check
+/// out against the pinned fingerprint.
+const SERVER_UNVERIFIED_CODE: u32 = 3;
+
 // ============================================================================
 // Server
 // ============================================================================
@@ -137,7 +152,8 @@ const AUTH_TIMEOUT_CODE: u32 = 2;
 ///
 /// This mode allows clients to request specific sources (tcp://host:port or udp://host:port).
 /// The server validates requests against allowed_tcp and allowed_udp CIDR lists.
-/// Authentication is enforced by Ed25519 challenge-response after the iroh connection is established.
+/// Authentication is mutual ML-DSA-87, bound to each connection's TLS session,
+/// on the auth stream the client opens once the iroh connection is established.
 pub async fn run_multi_source_server(config: MultiSourceServerConfig) -> Result<()> {
     let relay_only = config.relay_only;
 
@@ -154,7 +170,7 @@ pub async fn run_multi_source_server(config: MultiSourceServerConfig) -> Result<
 
     if config.authorized_keys.is_empty() {
         anyhow::bail!(
-            "At least one Ed25519 public key must be configured in the authorized-keys file."
+            "At least one ML-DSA-87 public key must be configured in the authorized-keys file."
         );
     }
 
@@ -173,12 +189,14 @@ pub async fn run_multi_source_server(config: MultiSourceServerConfig) -> Result<
     .await?;
 
     let endpoint_id = endpoint.id();
+    let server_fingerprint = config.auth_key.fingerprint();
     let max_sessions = config.max_sessions.unwrap_or(DEFAULT_MAX_SESSIONS);
 
     log::info!("\nEndpointId: {}", endpoint_id);
     log::info!("Allowed TCP networks: {:?}", config.allowed_tcp);
     log::info!("Allowed UDP networks: {:?}", config.allowed_udp);
     log::info!("Max concurrent sessions: {}", max_sessions);
+    log::info!("Server auth key fingerprint: {}", server_fingerprint);
     log::info!("Authorized client keys: {}", config.authorized_keys.len());
 
     let serve = ServeContext {
@@ -186,13 +204,15 @@ pub async fn run_multi_source_server(config: MultiSourceServerConfig) -> Result<
         allowed_udp: config.allowed_udp,
         // Session management with semaphore for concurrency limit
         session_semaphore: Arc::new(tokio::sync::Semaphore::new(max_sessions)),
+        auth_key: Arc::new(config.auth_key),
         authorized_keys: Arc::new(config.authorized_keys),
     };
 
     log::info!("\nOn the client side, run:");
     log::info!(
-        "  tunnel-rs client --private-key-file ./client.key --server-node-id {} --source tcp://target:port --target 127.0.0.1:port\n",
-        endpoint_id
+        "  tunnel-rs client --private-key-file ./client.key --server-node-id {} --server-fingerprint {} --source tcp://target:port --target 127.0.0.1:port\n",
+        endpoint_id,
+        server_fingerprint
     );
     log::info!("Waiting for clients to connect...");
 
@@ -227,6 +247,7 @@ struct ServeContext {
     allowed_tcp: Vec<String>,
     allowed_udp: Vec<String>,
     session_semaphore: Arc<tokio::sync::Semaphore>,
+    auth_key: Arc<ServerKey>,
     authorized_keys: Arc<AuthorizedKeys>,
 }
 
@@ -262,6 +283,7 @@ async fn accept_loop(
         let allowed_tcp = serve.allowed_tcp.clone();
         let allowed_udp = serve.allowed_udp.clone();
         let semaphore = serve.session_semaphore.clone();
+        let auth_key = Arc::clone(&serve.auth_key);
         let authorized_keys = Arc::clone(&serve.authorized_keys);
 
         connection_tasks.spawn(async move {
@@ -270,7 +292,8 @@ async fn accept_loop(
                 allowed_tcp,
                 allowed_udp,
                 semaphore,
-                authorized_keys,
+                &auth_key,
+                &authorized_keys,
             )
             .await
             {
@@ -281,13 +304,15 @@ async fn accept_loop(
 }
 
 /// Handle a single multi-source connection.
-/// First authenticates the client on a dedicated auth stream, then handles source request streams.
+/// First proves the server's key and authenticates the client on a dedicated
+/// auth stream, then handles source request streams.
 async fn handle_multi_source_connection(
     conn: iroh::endpoint::Connection,
     allowed_tcp: Vec<String>,
     allowed_udp: Vec<String>,
     semaphore: Arc<tokio::sync::Semaphore>,
-    authorized_keys: Arc<AuthorizedKeys>,
+    auth_key: &ServerKey,
+    authorized_keys: &AuthorizedKeys,
 ) -> Result<()> {
     let remote_id = conn.remote_id();
 
@@ -300,25 +325,24 @@ async fn handle_multi_source_connection(
             .context("Failed to accept auth stream")?;
 
         // QUIC does not expose a new stream to the peer until the initiator
-        // writes to it. Read the client's versioned init before challenging.
+        // writes to it. Read the client's versioned init before proving.
         let init_bytes = read_length_prefixed(&mut recv_stream)
             .await
             .context("Failed to read auth init")?;
         decode_auth_init(&init_bytes).context("Invalid auth init")?;
 
-        let challenge = generate_challenge();
-        let encoded = encode_auth_challenge(&AuthChallenge::new(challenge.to_vec()))?;
-        send_stream.write_all(&encoded).await?;
+        // The server proves its key first: the client sends its own proof only
+        // once this one checks out against the fingerprint it pinned.
+        let proof = ServerProof::new(auth_key.public_str(), sign_server_proof(auth_key, &conn)?);
+        send_stream.write_all(&encode_server_proof(&proof)?).await?;
 
-        // Read the client's proof after issuing the challenge.
         let request_bytes = read_length_prefixed(&mut recv_stream)
             .await
             .context("Failed to read auth request")?;
         let request = decode_auth_request(&request_bytes).context("Invalid auth request")?;
 
         let authorized_comment =
-            match authorized_keys.verify_proof(&challenge, &request.public_key, &request.signature)
-            {
+            match authorized_keys.verify_client(&conn, &request.public_key, &request.signature) {
                 Ok(result) => result,
                 Err(error) => {
                     log::warn!(
@@ -550,48 +574,97 @@ async fn handle_multi_source_stream(
 
 /// Run iroh multi-source client.
 ///
-/// Authenticate with the server on a dedicated auth stream.
+/// Authenticate with the server on a dedicated auth stream: check the server's
+/// proof against the pinned fingerprint, then prove the client's own key.
 /// Must be called immediately after connection before opening source streams.
 async fn authenticate_connection(
     conn: &iroh::endpoint::Connection,
-    private_key: &ClientAuthKey,
+    server_fingerprint: &Fingerprint,
+    private_key: &ClientKey,
+) -> Result<()> {
+    exchange_auth(conn, server_fingerprint, private_key)
+        .await
+        .map_err(|error| {
+            if is_auth_error(&error) {
+                error
+            } else if server_ended_auth(conn.close_reason()) {
+                // The server's auth deadline covers the whole exchange and
+                // starts before the client's, so a stalled auth usually ends
+                // with the server closing the connection: the same failure as
+                // the client's timer firing, at whichever step it was waiting.
+                TunnelError::auth(error.context("Server ended authentication")).into()
+            } else if error.downcast_ref::<TunnelError>().is_none() && conn.close_reason().is_some()
+            {
+                // Any other close while authenticating: the connection was
+                // lost, not refused.
+                TunnelError::connection(error.context("Connection lost during authentication"))
+                    .into()
+            } else {
+                error
+            }
+        })
+}
+
+/// The client's side of the auth exchange; see [`authenticate_connection`].
+async fn exchange_auth(
+    conn: &iroh::endpoint::Connection,
+    server_fingerprint: &Fingerprint,
+    private_key: &ClientKey,
 ) -> Result<()> {
     let (mut send_stream, mut recv_stream) = open_bi_with_retry(conn).await?;
 
     // Make the client-initiated QUIC stream visible to the server before
-    // waiting for the server-generated challenge.
+    // waiting for the server's proof.
     let encoded = encode_auth_init(&AuthInit::new())?;
     send_stream.write_all(&encoded).await?;
 
-    let challenge_bytes =
-        tokio::time::timeout(AUTH_TIMEOUT, read_length_prefixed(&mut recv_stream))
-            .await
-            .map_err(|_| TunnelError::auth(anyhow::anyhow!("Auth challenge timed out")))?
-            .context("Failed to read auth challenge")?;
-    let challenge = decode_auth_challenge(&challenge_bytes).context("Invalid auth challenge")?;
-    let challenge: Challenge = challenge
-        .challenge
-        .try_into()
-        .map_err(|challenge: Vec<u8>| {
-            TunnelError::auth(anyhow::anyhow!(
-                "Invalid auth challenge length: expected 32 bytes, got {}",
-                challenge.len()
-            ))
-        })?;
+    let proof = tokio::time::timeout(AUTH_TIMEOUT, read_server_proof(&mut recv_stream))
+        .await
+        .map_err(|_| {
+            anyhow::Error::from(TunnelError::auth(anyhow::anyhow!("Server proof timed out")))
+        })
+        .and_then(|proof| proof);
+    let proof = match proof {
+        Ok(proof) => proof,
+        Err(error) => {
+            if is_auth_error(&error) {
+                conn.close(SERVER_UNVERIFIED_CODE.into(), b"server_unverified");
+            }
+            return Err(error);
+        }
+    };
+
+    // Nothing but the init has been sent yet: a server that cannot prove the
+    // pinned key never sees the client's key, its proof, or any tunnel data.
+    if !verify_server_proof(
+        server_fingerprint,
+        conn,
+        &proof.public_key,
+        &proof.signature,
+    ) {
+        conn.close(SERVER_UNVERIFIED_CODE.into(), b"server_unverified");
+        return Err(TunnelError::auth(anyhow::anyhow!(
+            "Server did not prove the key with fingerprint {}",
+            server_fingerprint
+        ))
+        .into());
+    }
 
     let request = AuthRequest::new(
-        private_key.public_key().to_vec(),
-        private_key.sign_challenge(&challenge).to_vec(),
+        private_key.public_str(),
+        sign_client_proof(private_key, conn)?,
     );
     let encoded = encode_auth_request(&request)?;
     send_stream.write_all(&encoded).await?;
     send_stream.finish()?;
 
     // Read AuthResponse with timeout
-    let response_bytes = tokio::time::timeout(AUTH_TIMEOUT, read_length_prefixed(&mut recv_stream))
-        .await
-        .map_err(|_| TunnelError::auth(anyhow::anyhow!("Auth response timed out")))?
-        .context("Failed to read auth response")?;
+    let response_bytes = tokio::time::timeout(
+        AUTH_TIMEOUT,
+        read_auth_message(&mut recv_stream, "auth response"),
+    )
+    .await
+    .map_err(|_| TunnelError::auth(anyhow::anyhow!("Auth response timed out")))??;
     let response = decode_auth_response(&response_bytes).context("Invalid auth response")?;
 
     if !response.accepted {
@@ -603,6 +676,59 @@ async fn authenticate_connection(
 
     log::info!("Authenticated with server successfully");
     Ok(())
+}
+
+/// Read one message of the server's side of the auth exchange (`what`). A
+/// connection that breaks while it is read (reset or lost) is a connection
+/// error. A malformed frame is an authentication error: an oversized one, or a
+/// stream the server finished before the whole message, as its side does when
+/// its auth deadline expires (the FIN can arrive before its close code).
+async fn read_auth_message<R: tokio::io::AsyncReadExt + Unpin>(
+    recv_stream: &mut R,
+    what: &str,
+) -> Result<Vec<u8>> {
+    read_length_prefixed(recv_stream).await.map_err(|error| {
+        let io_kind = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+            .map(std::io::Error::kind);
+        match io_kind {
+            Some(kind) if kind != std::io::ErrorKind::UnexpectedEof => {
+                TunnelError::connection(error.context(format!("Failed to read {what}"))).into()
+            }
+            _ => TunnelError::auth(error.context(format!("Malformed {what}"))).into(),
+        }
+    })
+}
+
+/// Read the server's proof from the auth stream. A proof that cannot be read
+/// as one (see [`read_auth_message`]; also invalid JSON or another protocol
+/// version) is the server failing to prove its key, an authentication error
+/// like a proof that does not verify.
+async fn read_server_proof<R: tokio::io::AsyncReadExt + Unpin>(
+    recv_stream: &mut R,
+) -> Result<ServerProof> {
+    let proof_bytes = read_auth_message(recv_stream, "server proof").await?;
+    decode_server_proof(&proof_bytes)
+        .map_err(|error| TunnelError::auth(error.context("Invalid server proof")).into())
+}
+
+/// Whether the connection was closed by the server ending authentication
+/// ([`AUTH_FAILED_CODE`] or [`AUTH_TIMEOUT_CODE`]).
+fn server_ended_auth(close_reason: Option<iroh::endpoint::ConnectionError>) -> bool {
+    matches!(
+        close_reason,
+        Some(iroh::endpoint::ConnectionError::ApplicationClosed(close))
+            if [AUTH_FAILED_CODE, AUTH_TIMEOUT_CODE]
+                .map(iroh::endpoint::VarInt::from_u32)
+                .contains(&close.error_code)
+    )
+}
+
+fn is_auth_error(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<TunnelError>()
+        .is_some_and(|error| error.category == crate::error::ErrorCategory::Auth)
 }
 
 /// Connects to a server and requests a specific source (tcp://host:port or udp://host:port).
@@ -663,7 +789,7 @@ pub async fn run_multi_source_client(config: MultiSourceClientConfig) -> Result<
         let _path_watcher = watch_connection_paths(&conn);
 
         // Authenticate immediately after connection
-        authenticate_connection(&conn, &config.private_key).await?;
+        authenticate_connection(&conn, &config.server_fingerprint, &config.private_key).await?;
 
         let conn = Arc::new(conn);
         let tunnel_established = Arc::new(AtomicBool::new(false));
@@ -905,4 +1031,214 @@ async fn run_multi_source_udp_client(
     };
     log::warn!("UDP tunnel lost: {:#}", error);
     Err(TunnelError::connection_lost(error).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(body: &[u8]) -> Vec<u8> {
+        let mut framed = (body.len() as u32).to_be_bytes().to_vec();
+        framed.extend_from_slice(body);
+        framed
+    }
+
+    async fn read(bytes: &[u8]) -> Result<ServerProof> {
+        read_server_proof(&mut &bytes[..]).await
+    }
+
+    fn category(error: &anyhow::Error) -> Option<crate::error::ErrorCategory> {
+        error
+            .downcast_ref::<TunnelError>()
+            .map(|error| error.category)
+    }
+
+    /// A stream whose connection was reset, as noq reports it.
+    struct ResetStream;
+
+    impl tokio::io::AsyncRead for ResetStream {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Err(std::io::ErrorKind::ConnectionReset.into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_malformed_server_proof_is_an_auth_error() {
+        // Oversized frame, invalid JSON, another protocol version.
+        let oversized = u32::MAX.to_be_bytes();
+        let wrong_version = serde_json::to_vec(&serde_json::json!({
+            "version": crate::signaling::codec::IROH_MULTI_VERSION + 1,
+            "public_key": "mldsa87-pub:key",
+            "signature": "sig",
+        }))
+        .unwrap();
+        for bytes in [&oversized[..], &frame(b"not json"), &frame(&wrong_version)] {
+            assert!(is_auth_error(&read(bytes).await.unwrap_err()));
+        }
+    }
+
+    /// A byte slice ends in a clean EOF: the server finished the stream
+    /// before the whole proof, with nothing or part of it sent.
+    #[tokio::test]
+    async fn a_proof_stream_finished_early_is_an_auth_error() {
+        let mut truncated = frame(b"{\"version\":5}");
+        truncated.truncate(truncated.len() - 1);
+        for bytes in [&[][..], &truncated] {
+            assert!(is_auth_error(&read(bytes).await.unwrap_err()));
+        }
+    }
+
+    /// The server's auth send stream finishes when its deadline drops it, so
+    /// the client can see that FIN before the close code while waiting for
+    /// the auth response.
+    #[tokio::test]
+    async fn an_auth_response_stream_finished_early_is_an_auth_error() {
+        let mut truncated = frame(b"{\"version\":5}");
+        truncated.truncate(truncated.len() - 1);
+        for bytes in [&[][..], &truncated] {
+            let error = read_auth_message(&mut &bytes[..], "auth response")
+                .await
+                .unwrap_err();
+            assert!(is_auth_error(&error), "{error:#}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_connection_reset_mid_proof_is_a_connection_error() {
+        let error = read_server_proof(&mut ResetStream).await.unwrap_err();
+        assert_eq!(
+            category(&error),
+            Some(crate::error::ErrorCategory::Connection)
+        );
+    }
+
+    #[test]
+    fn only_the_servers_auth_close_codes_end_auth() {
+        use iroh::endpoint::{ApplicationClose, ConnectionError, VarInt};
+        let closed = |code: u32| {
+            Some(ConnectionError::ApplicationClosed(ApplicationClose {
+                error_code: VarInt::from_u32(code),
+                reason: bytes::Bytes::new(),
+            }))
+        };
+        assert!(server_ended_auth(closed(AUTH_TIMEOUT_CODE)));
+        assert!(server_ended_auth(closed(AUTH_FAILED_CODE)));
+        assert!(!server_ended_auth(closed(0)));
+        assert!(!server_ended_auth(Some(ConnectionError::TimedOut)));
+        assert!(!server_ended_auth(None));
+    }
+
+    /// Over real endpoints: a server whose auth deadline expires closes with
+    /// its timeout code, while the client waits for the proof or, after the
+    /// proof checked out, for the auth response; the client reports either as
+    /// an authentication failure, not a connection error.
+    #[tokio::test]
+    async fn a_server_auth_timeout_is_an_auth_error() {
+        for after_proof in [false, true] {
+            let error = server_closes_during_auth(after_proof, AUTH_TIMEOUT_CODE, false).await;
+            assert!(
+                is_auth_error(&error),
+                "after_proof={after_proof}: {error:#}"
+            );
+            // After a verified proof, the failure is the server ending auth,
+            // not the proof check.
+            assert!(!error.to_string().contains("did not prove"));
+        }
+    }
+
+    /// Any other close at either step is a lost connection, which a wrapper
+    /// retries.
+    #[tokio::test]
+    async fn another_close_during_auth_is_a_connection_error() {
+        for after_proof in [false, true] {
+            let error = server_closes_during_auth(after_proof, 0, false).await;
+            assert_eq!(
+                category(&error),
+                Some(crate::error::ErrorCategory::Connection),
+                "after_proof={after_proof}: {error:#}"
+            );
+        }
+    }
+
+    /// A server whose deadline drops its auth stream finishes it before
+    /// closing; the client may see that FIN first, with no close code yet.
+    #[tokio::test]
+    async fn a_server_auth_timeout_after_its_fin_is_an_auth_error() {
+        let error = server_closes_during_auth(true, AUTH_TIMEOUT_CODE, true).await;
+        assert!(is_auth_error(&error), "{error:#}");
+    }
+
+    /// Run the client's auth exchange against a server that closes the
+    /// connection with `code` once it has read the client's init or, with
+    /// `after_proof`, once it has proved its key and read the client's
+    /// request; return the client's error. With `fin_first` the server
+    /// finishes its auth stream and pauses before it closes.
+    async fn server_closes_during_auth(
+        after_proof: bool,
+        code: u32,
+        fin_first: bool,
+    ) -> anyhow::Error {
+        use iroh::RelayMode;
+        use iroh::endpoint::{Endpoint, presets};
+        const ALPN: &[u8] = b"tunnel-rs/test/auth-timeout/0";
+        let endpoint = || async {
+            Endpoint::builder(presets::Empty)
+                .relay_mode(RelayMode::Disabled)
+                .crypto_provider(flexaccess_iroh::crypto::crypto_provider())
+                .alpns(vec![ALPN.to_vec()])
+                .bind()
+                .await
+                .unwrap()
+        };
+        let (client, server) = (endpoint().await, endpoint().await);
+        let server_key =
+            ServerKey::from(flexaccess_iroh::flexaccess_keys::PrivateKey::generate().unwrap());
+        let fingerprint = server_key.fingerprint();
+        let accepting = server.clone();
+        let accept = tokio::spawn(async move {
+            let conn = accepting.accept().await.unwrap().await.unwrap();
+            // Wait for the client's init; with `after_proof`, prove the key
+            // and wait for the client's request too. Then close.
+            let (mut send, mut recv) = conn.accept_bi().await.unwrap();
+            read_length_prefixed(&mut recv).await.unwrap();
+            if after_proof {
+                let signature = sign_server_proof(&server_key, &conn).unwrap();
+                let proof = ServerProof::new(server_key.public_str(), signature);
+                send.write_all(&encode_server_proof(&proof).unwrap())
+                    .await
+                    .unwrap();
+                read_length_prefixed(&mut recv).await.unwrap();
+            }
+            if fin_first {
+                send.finish().unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            conn.close(code.into(), b"closed");
+            conn
+        });
+        let conn = client.connect(server.addr(), ALPN).await.unwrap();
+        let key = ClientKey::generate().unwrap();
+
+        let error = authenticate_connection(&conn, &fingerprint, &key)
+            .await
+            .unwrap_err();
+
+        drop(accept.await.unwrap());
+        client.close().await;
+        server.close().await;
+        error
+    }
+
+    #[tokio::test]
+    async fn a_well_formed_server_proof_reads_back() {
+        let proof = ServerProof::new("mldsa87-pub:key".into(), "sig".into());
+        let bytes = crate::signaling::encode_server_proof(&proof).unwrap();
+        let read = read(&bytes).await.unwrap();
+        assert_eq!(read.public_key, "mldsa87-pub:key");
+        assert_eq!(read.signature, "sig");
+    }
 }

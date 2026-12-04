@@ -1,8 +1,8 @@
-# Authorized Ed25519 client keys
-# Generate a compact client key, then derive its public entry with flexaccess-keys:
+# Authorized ML-DSA-87 client keys
+# Generate a client key, then derive its public entry with flexaccess-keys:
 # flexaccess-keys generate-auth-key "alice laptop" --output client.key
 # flexaccess-keys show-auth-key --private-key-file client.key >> authorized_keys
 #
-# Format: ed25519-pub:<unpadded url-safe base64 32-byte public key>[ comment]
+# Format: mldsa87-pub:<unpadded url-safe base64 2592-byte public key>[ comment]
 # Whitespace separates the key from the comment, which runs to end of line.
-# ed25519-pub:1bhGIken5UAXTkC7cABRzM4cE98xZl3tilGyYZsoyP8 alice laptop
+# mldsa87-pub:<urlsafe base64 public key> alice laptop
