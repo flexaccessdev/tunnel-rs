@@ -815,8 +815,8 @@ checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
 
 [[package]]
 name = "flexaccess-iroh"
-version = "0.0.31"
-source = "git+https://github.com/flexaccessdev/flexaccess-iroh?tag=v0.0.31#e78108166cb5d346ce4a1c46c61aeddf526ffcce"
+version = "0.0.32"
+source = "git+https://github.com/flexaccessdev/flexaccess-iroh?tag=v0.0.32#4238b8c83ff912fff805dadcb2659a35089f94d5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
