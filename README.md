@@ -17,6 +17,7 @@ Tunnel-rs enables you to forward TCP and UDP traffic between machines without re
 - **Cross-platform** — Works on Linux, macOS, and Windows
 - **No root required** — Runs as unprivileged user
 - **End-to-end encryption** via QUIC/TLS 1.3
+- **Post-quantum resistant** — ML-KEM-1024 key exchange and mutual ML-DSA-87 key authentication on every connection, direct or relayed ([what post-quantum covers](https://flexaccess.dev/post-quantum))
 - **NAT traversal** with automatic NAT hole punching and relay fallback
 
 **Use Cases:**
