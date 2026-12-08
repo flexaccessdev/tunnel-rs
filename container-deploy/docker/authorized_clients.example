@@ -1,8 +1,8 @@
-# Authorized ML-DSA-87 client keys
-# Generate a client key, then print its authorized-keys entry with flexaccess-keys:
+# Authorized clients: the ML-DSA-87 public key IDs of the clients this server admits
+# Generate a client key, then print its public key ID with flexaccess-keys:
 # flexaccess-keys generate-auth-key --output client.key
 # flexaccess-keys show-auth-key --private-key-file client.key
 #
 # Format: mldsa87-sha384:<64 base64url characters: SHA-384 of the public key>[ comment]
-# Whitespace separates the entry from the comment, which runs to end of line.
+# Whitespace separates the public key ID from the comment, which runs to end of line.
 # mldsa87-sha384:<64 base64url characters> alice laptop

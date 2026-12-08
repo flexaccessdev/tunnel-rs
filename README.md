@@ -36,7 +36,7 @@ Tunnel-rs enables you to forward TCP and UDP traffic between machines without re
 
 ## How It Works
 
-tunnel-rs uses iroh for establishing tunnels, providing NAT traversal with relay fallback, automatic discovery, and mutual authentication. Every connection between tunnel-rs peers uses the post-quantum ML-KEM-1024 key exchange, and both sides prove ML-DSA-87 keys bound to that connection: the server proves the key its clients pinned by fingerprint, and each client proves a key on the server's authorized list. Clients keep ephemeral iroh identities, so transport identity and application access control remain independent.
+tunnel-rs uses iroh for establishing tunnels, providing NAT traversal with relay fallback, automatic discovery, and mutual authentication. Every connection between tunnel-rs peers uses the post-quantum ML-KEM-1024 key exchange, and both sides prove ML-DSA-87 keys bound to that connection: the server proves the key its clients pinned by fingerprint, and each client proves a key listed among the server's authorized clients. Clients keep ephemeral iroh identities, so transport identity and application access control remain independent.
 
 ```
 +-----------------+        +-----------------+        +-----------------+        +-----------------+
@@ -52,7 +52,7 @@ tunnel-rs uses iroh for establishing tunnels, providing NAT traversal with relay
    for discovery, relays, and NAT traversal
 2. **QUIC handshake:** Connection uses the fixed ALPN `mf/4` shared by all peers, over TLS 1.3 with the ML-KEM-1024 key exchange
 3. **Server proves its key:** Client opens the dedicated auth stream; the server sends its ML-DSA-87 public key and a signature over this connection's TLS session. The client checks the key against its pinned `server_fingerprint` and the signature against the session, and closes the connection if either fails — before it sends its own key or any data
-4. **Client proves its key:** Client sends its public key and its own signature over the session; the server checks the key against `authorized_keys` and verifies the signature (10s timeout)
+4. **Client proves its key:** Client sends its public key and its own signature over the session; the server checks the key against its authorized clients and verifies the signature (10s timeout)
    - *If authentication fails, the connection is closed and steps 5–7 do not occur*
 5. **Source request phase:** Client opens source stream with `SourceRequest`
 6. Server validates source against allowed networks and responds
@@ -145,7 +145,7 @@ and where it lives.
 ## 1. Generate the keys (one-time)
 
 Client key first: the server will not accept a connection until it already holds
-that client's public entry. The server has an authentication key of its own,
+that client's public key ID. The server has an authentication key of its own,
 whose fingerprint every client pins.
 
 Authentication keys, the client's and the server's, are managed by the standalone
@@ -163,14 +163,15 @@ Prebuilt binaries and `cargo install` alternatives are in its
 
 ```bash
 # 1. On the client machine - generate the private key and print its
-#    authorized-keys entry (mldsa87-sha384:...). Send only client.entry to
-#    the server admin.
+#    public key ID (mldsa87-sha384:...). Send only client.id to the server
+#    admin.
 flexaccess-keys generate-auth-key --output client.key &&
-  flexaccess-keys show-auth-key --private-key-file client.key > client.entry
+  flexaccess-keys show-auth-key --private-key-file client.key > client.id
 
-# 2. On the server machine - authorize that entry. A comment naming the key
-#    (such as "alice laptop") may follow it on the same line.
-cat client.entry >> authorized_keys
+# 2. On the server machine - authorize that client by adding its public key
+#    ID to the authorized-clients file. A comment naming the client (such as
+#    "alice laptop") may follow it on the same line.
+cat client.id >> authorized_clients
 
 # 3. On the server machine - generate the persistent identity to dial
 tunnel-rs generate-server-key --output ./server.key
@@ -191,14 +192,14 @@ tunnel-rs server \
   --secret-file ./server.key \
   --auth-key-file ./server_auth.key \
   --allowed-tcp 127.0.0.0/8 \
-  --authorized-keys-file ./authorized_keys
+  --authorized-clients-file ./authorized_clients
 ```
 
 Output:
 ```
 EndpointId: 2xnbkpbc7izsilvewd7c62w7wnwziacmpfwvhcrya5nt76dqkpga
 Server auth key fingerprint: SHA384:<64 base64url characters>
-Authorized client keys: 1
+Authorized clients: 1
 Waiting for clients to connect...
 ```
 
@@ -222,7 +223,7 @@ tunnel-rs server \
   --secret-file ./server.key \
   --auth-key-file ./server_auth.key \
   --allowed-udp 127.0.0.0/8 \
-  --authorized-keys-file ./authorized_keys
+  --authorized-clients-file ./authorized_clients
 ```
 
 **Client**:
@@ -244,7 +245,7 @@ involved: the **client authentication key**, which proves who is connecting; the
 **server authentication key**, which proves to each client that it reached the
 server it pinned; and the **server identity key**, which gives the server a
 stable EndpointId to dial. The client's comes first, since the server will not
-accept a connection until it already holds that client's public entry.
+accept a connection until it already holds that client's public key ID.
 
 ## Client Authentication Key
 
@@ -263,7 +264,7 @@ the binary from the
 [flexaccess-keys releases](https://github.com/flexaccessdev/flexaccess-keys/releases):
 
 ```bash
-# On the client: write a compact private key, then print its authorized-keys entry
+# On the client: write a compact private key, then print its public key ID
 mkdir -p ~/.config/tunnel-rs
 flexaccess-keys generate-auth-key --output ~/.config/tunnel-rs/client.key
 flexaccess-keys show-auth-key \
@@ -279,9 +280,9 @@ selecting its line:
 # ML-DSA-87 authentication key
 # Created: 2026-12-03T19:00:00Z
 #
-# Authorized-keys entry: to authorize this key, add this line to a server's
-# authorized-keys file, optionally followed by a space and a comment naming
-# the key (such as "alice laptop").
+# Public key ID: to authorize this key, add this line to a server's
+# authorized-clients file, optionally followed by a space and a comment
+# naming the client (such as "alice laptop").
 mldsa87-sha384:<64 base64url characters>
 #
 # Server fingerprint: if this is a server's key, its clients pin this line.
@@ -293,16 +294,16 @@ mldsa87-sec:<urlsafe-base64-private-seed>
 
 See the shared repository's
 [key-format specification](https://github.com/flexaccessdev/flexaccess-keys/blob/main/docs/key-format.md)
-for the canonical encoding and authorized-keys grammar. To reprint the
-authorized-keys entry for a key you already have, use
+for the canonical encoding and authorized-clients grammar. To reprint the
+public key ID of a key you already have, use
 `flexaccess-keys show-auth-key`.
 
-Add the `mldsa87-sha384:` entry to the server's `authorized_keys` file. It names
-the client's key by the SHA-384 of its public key; the client presents the full
-key when it connects, and the server accepts it when its hash is listed and its
-signature verifies. Whitespace separates the entry from an optional comment,
-which runs to end of line and identifies the client in successful-authentication
-logs:
+Add the client's `mldsa87-sha384:` public key ID to the server's
+authorized-clients file. It names the client's key by the SHA-384 of its public
+key; the client presents the full key when it connects, and the server accepts
+it when its hash is listed and its signature verifies. Whitespace separates the
+public key ID from an optional comment, which runs to end of line and
+identifies the client in successful-authentication logs:
 
 ```text
 # Blank lines and comment lines are ignored.
@@ -312,14 +313,15 @@ mldsa87-sha384:<64 base64url characters> bob workstation
 
 The `SHA384:` server fingerprint names the same hash with a different prefix, so
 neither can be pasted where the other belongs: a server refuses a `SHA384:` line
-in `authorized_keys`, and a client refuses a `mldsa87-sha384:` server fingerprint.
+in its authorized-clients file, and a client refuses a `mldsa87-sha384:` public
+key ID as its server fingerprint.
 
 ### Configuration File
 
 **Server** (`server.toml`):
 ```toml
 [iroh]
-authorized_keys_file = "/etc/tunnel-rs/authorized_keys"
+authorized_clients_file = "/etc/tunnel-rs/authorized_clients"
 ```
 
 **Client** (`client.toml`):
@@ -398,7 +400,7 @@ secret_file = "./server.key"
 | `--config-stdin` | false | Read JSON config from stdin for automation/IPC (use `-c` for normal usage) |
 | `--allowed-tcp` | - | Allowed TCP networks in CIDR notation (repeatable) |
 | `--allowed-udp` | - | Allowed UDP networks in CIDR notation (repeatable) |
-| `--authorized-keys-file` | required | Path to SSH-like file of `mldsa87-sha384:` entries naming the authorized clients' ML-DSA-87 keys. Required unless the keys come from `[iroh].authorized_keys_file` or, with `--config-stdin`, an inline `[iroh].authorized_keys` |
+| `--authorized-clients-file` | required | Path to the authorized-clients file: an SSH-like list of the `mldsa87-sha384:` public key IDs of the clients this server admits. Required unless the list comes from `[iroh].authorized_clients_file` or, with `--config-stdin`, an inline `[iroh].authorized_clients` |
 | `--auth-key-file` | required | Path to the server's ML-DSA-87 auth key, proved to every client (clients pin its fingerprint, logged at startup). Required unless the key comes from `[iroh].auth_key_file` or, with `--config-stdin`, an inline `[iroh].auth_key` |
 | `--max-sessions` | 100 | Maximum concurrent sessions |
 | `--secret-file` | - | Path to secret key file for persistent server identity |
@@ -411,7 +413,7 @@ secret_file = "./server.key"
 
 | Env Var | Description |
 |---------|-------------|
-| `TUNNEL_RS_AUTHORIZED_KEYS_FILE` | Path to the server authorized-keys file |
+| `TUNNEL_RS_AUTHORIZED_CLIENTS_FILE` | Path to the server's authorized-clients file |
 | `TUNNEL_RS_AUTH_KEY_FILE` | Path to the server's ML-DSA-87 auth key |
 | `TUNNEL_RS_SECRET` | Base64-encoded secret key for persistent server identity, either the bare key or a whole generated key file (use this or `--secret-file`) |
 | `TUNNEL_RS_RELAY_AUTH_TOKEN` | Shared bearer token for the custom relays (use this instead of `--relay-auth-token` to keep it out of the process list) |
@@ -444,7 +446,7 @@ secret_file = "./server.key"
 
 Use `--default-config` to load from the default location, or `-c <path>` for a custom path (both TOML). For normal usage, prefer config files so your settings are saved and reusable. The third form, [`--config-stdin`](#json-config-via-stdin), is for automation. Only one of the three may be used at a time. Whichever form you use, `role` (`"server"` or `"client"`) is a required **top-level** field that is checked against the subcommand; every other setting goes under the `[iroh]` section. Unknown keys are rejected, so a typo fails at startup instead of being silently ignored.
 
-> **Security:** In TOML, keys are referenced by path only: `private_key_file`, `authorized_keys_file`, `auth_key_file`, and `secret_file`. Their inline counterparts (`private_key`, `authorized_keys`, `auth_key`, `secret`) are rejected in config files and available only through JSON [`--config-stdin`](#json-config-via-stdin) automation — plus `TUNNEL_RS_SECRET` for the server endpoint secret.
+> **Security:** In TOML, keys are referenced by path only: `private_key_file`, `authorized_clients_file`, `auth_key_file`, and `secret_file`. Their inline counterparts (`private_key`, `authorized_clients`, `auth_key`, `secret`) are rejected in config files and available only through JSON [`--config-stdin`](#json-config-via-stdin) automation — plus `TUNNEL_RS_SECRET` for the server endpoint secret.
 
 **Default locations:**
 - Server: `~/.config/tunnel-rs/server.toml`
@@ -465,8 +467,9 @@ secret_file = "./server.key"
 # relay_urls = ["https://relay1.example.com", "https://relay2.example.com"]
 max_sessions = 100
 
-# mldsa87-sha384: entries, one per line with optional trailing comments
-authorized_keys_file = "/etc/tunnel-rs/authorized_keys"
+# The clients' mldsa87-sha384: public key IDs, one per line with optional
+# trailing comments
+authorized_clients_file = "/etc/tunnel-rs/authorized_clients"
 
 # The server's own ML-DSA-87 auth key; clients pin its fingerprint
 auth_key_file = "/etc/tunnel-rs/server_auth.key"
@@ -586,8 +589,8 @@ server_config = {
         "secret": "<base64 server secret key>",
         # the server's auth key: bare token or the whole generated key file
         "auth_key": "mldsa87-sec:<urlsafe base64 private seed>",
-        # one authorized_keys line per element, comments and all
-        "authorized_keys": [
+        # one authorized-clients entry per element, comments and all
+        "authorized_clients": [
             "mldsa87-sha384:<64 base64url characters> alice laptop",
             "mldsa87-sha384:<64 base64url characters> bob desktop",
         ],
@@ -597,9 +600,9 @@ server_config = {
 ```
 
 Each inline field replaces its `_file` counterpart; setting both forms is an
-error. `--private-key-file` / `--authorized-keys-file` / `--auth-key-file` on
+error. `--private-key-file` / `--authorized-clients-file` / `--auth-key-file` on
 the command line, and `TUNNEL_RS_PRIVATE_KEY_FILE` /
-`TUNNEL_RS_AUTHORIZED_KEYS_FILE` / `TUNNEL_RS_AUTH_KEY_FILE` in the
+`TUNNEL_RS_AUTHORIZED_CLIENTS_FILE` / `TUNNEL_RS_AUTH_KEY_FILE` in the
 environment, still win over the inline config values.
 
 ### Overriding Config Values
@@ -655,11 +658,11 @@ page; that repository's README and
 are the reference for the commands and the format:
 
 ```bash
-# Authorize a new client key, with a comment naming it; each step runs only if
-# the one before succeeded
+# Authorize a new client key, with a comment naming the client; each step runs
+# only if the one before succeeded
 flexaccess-keys generate-auth-key --output client.key &&
-  entry=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
-  printf '\n%s alice laptop\n' "$entry" >> authorized_keys
+  id=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
+  printf '\n%s alice laptop\n' "$id" >> authorized_clients
 
 # The server's key and the fingerprint its clients pin
 flexaccess-keys generate-auth-key --output server_auth.key

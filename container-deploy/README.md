@@ -67,8 +67,8 @@ docker run --rm ghcr.io/flexaccessdev/tunnel-rs:v0.8.1 \
 #    (curl -sSL https://flexaccessdev.github.io/flexaccess-keys/install.sh | bash)
 flexaccess-keys generate-auth-key --output server_auth.key
 flexaccess-keys generate-auth-key --output client.key
-entry=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
-  printf '%s remote client\n' "$entry" > authorized_keys
+id=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
+  printf '%s remote client\n' "$id" > authorized_clients
 # Copy client.key securely to the client machine.
 
 # 3. Start services
@@ -127,15 +127,15 @@ tunnel-rs generate-server-key --output server.key
 #    flexaccess-keys CLI
 flexaccess-keys generate-auth-key --output server_auth.key
 flexaccess-keys generate-auth-key --output client.key
-entry=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
-  printf '%s remote client\n' "$entry" > authorized_keys
+id=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
+  printf '%s remote client\n' "$id" > authorized_clients
 # Copy client.key securely to the client machine.
 
 # 3. Create the secret the deployment mounts
 kubectl create secret generic tunnel-server-secrets \
   --from-file=server.key=./server.key \
   --from-file=server_auth.key=./server_auth.key \
-  --from-file=authorized_keys=./authorized_keys
+  --from-file=authorized_clients=./authorized_clients
 
 # 4. Deploy
 kubectl apply -f kubernetes/tunnel-deployment.yaml

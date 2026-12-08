@@ -78,21 +78,21 @@ max_sessions = 100
 auth_key_file = "/etc/tunnel-rs/server_auth.key"
 
 # Clients prove possession of an ML-DSA-87 private key once the server's proof
-# checked out. Generate a client key, then print its authorized-keys entry:
+# checked out. Generate a client key, then print its public key ID:
 #   flexaccess-keys generate-auth-key --output client.key
 #   flexaccess-keys show-auth-key --private-key-file client.key
 #
-# Add the entry to the authorized_keys_file below (NOT to this config file).
-# Blank lines and lines starting with # are ignored.
+# Add the public key ID to the authorized_clients_file below (NOT to this
+# config file). Blank lines and lines starting with # are ignored.
 # File format: mldsa87-sha384:<64 base64url characters: SHA-384 of the public key>[ comment]
-# Whitespace separates the entry from the comment, which runs to end of line
-# and names the client in authentication logs.
-authorized_keys_file = "/etc/tunnel-rs/authorized_keys"
+# Whitespace separates the public key ID from the comment, which runs to end
+# of line and names the client in authentication logs.
+authorized_clients_file = "/etc/tunnel-rs/authorized_clients"
 
 # For automation there are also an inline 'auth_key' and an inline
-# 'authorized_keys' array holding those same lines, but like 'secret' they are
-# accepted only from a JSON --config-stdin config, never from a config file
-# such as this one.
+# 'authorized_clients' array holding those same lines, but like 'secret' they
+# are accepted only from a JSON --config-stdin config, never from a config
+# file such as this one.
 
 # ============================================================================
 # Allowed source networks that clients can request (CIDR notation)

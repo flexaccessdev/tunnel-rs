@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 /// iroh transport configuration (multi-source).
 ///
 /// Some fields are role-specific (enforced by validate()):
-/// - Server-only: `allowed_sources`, `max_sessions`, `authorized_keys_file`, `authorized_keys`,
+/// - Server-only: `allowed_sources`, `max_sessions`, `authorized_clients_file`, `authorized_clients`,
 ///   `auth_key_file`, `auth_key`, `secret`, `secret_file`
 /// - Client-only: `request_source`, `target`, `server_node_id`, `server_fingerprint`,
 ///   `private_key_file`, `private_key`
@@ -60,12 +60,13 @@ pub struct IrohConfig {
     pub allowed_sources: Option<AllowedSources>,
     /// Maximum concurrent sessions (server only, default: 100)
     pub max_sessions: Option<usize>,
-    /// Path to an SSH-style authorized-keys file containing ML-DSA-87 public keys (server only).
-    pub authorized_keys_file: Option<PathBuf>,
-    /// Inline authorized-keys entries, one per array element (server only).
-    /// Same syntax as a line of `authorized_keys_file`. Stdin configs only;
-    /// config files must use `authorized_keys_file`.
-    pub authorized_keys: Option<Vec<String>>,
+    /// Path to the authorized-clients file, an SSH-style list of the clients'
+    /// public key IDs (server only).
+    pub authorized_clients_file: Option<PathBuf>,
+    /// Inline authorized-clients entries, one per array element (server only).
+    /// Same syntax as a line of `authorized_clients_file`. Stdin configs only;
+    /// config files must use `authorized_clients_file`.
+    pub authorized_clients: Option<Vec<String>>,
     /// Path to the server's ML-DSA-87 auth key, which it proves to every
     /// client (server only). Clients pin its fingerprint.
     pub auth_key_file: Option<PathBuf>,
@@ -113,10 +114,10 @@ impl IrohConfig {
                  Use 'auth_key_file', or pass it in a --config-stdin JSON config."
             );
         }
-        if self.authorized_keys.is_some() {
+        if self.authorized_clients.is_some() {
             anyhow::bail!(
-                "[iroh] Inline 'authorized_keys' is not allowed in config files. \
-                 Use 'authorized_keys_file', or pass them in a --config-stdin JSON config."
+                "[iroh] Inline 'authorized_clients' is not allowed in config files. \
+                 Use 'authorized_clients_file', or pass them in a --config-stdin JSON config."
             );
         }
         Ok(())
@@ -409,15 +410,17 @@ impl ServerConfig {
             if iroh.secret.is_some() && iroh.secret_file.is_some() {
                 anyhow::bail!("[iroh] Use only one of 'secret' or 'secret_file'.");
             }
-            if iroh.authorized_keys.is_some() && iroh.authorized_keys_file.is_some() {
+            if iroh.authorized_clients.is_some() && iroh.authorized_clients_file.is_some() {
                 anyhow::bail!(
-                    "[iroh] Use only one of 'authorized_keys' or 'authorized_keys_file'."
+                    "[iroh] Use only one of 'authorized_clients' or 'authorized_clients_file'."
                 );
             }
-            if let Some(ref keys) = iroh.authorized_keys
-                && keys.is_empty()
+            if let Some(ref clients) = iroh.authorized_clients
+                && clients.is_empty()
             {
-                anyhow::bail!("[iroh] 'authorized_keys' is empty. List at least one public key.");
+                anyhow::bail!(
+                    "[iroh] 'authorized_clients' is empty. List at least one client's public key ID."
+                );
             }
             if iroh.auth_key.is_some() && iroh.auth_key_file.is_some() {
                 anyhow::bail!("[iroh] Use only one of 'auth_key' or 'auth_key_file'.");
@@ -484,9 +487,9 @@ impl ClientConfig {
             if iroh.max_sessions.is_some() {
                 anyhow::bail!("[iroh] 'max_sessions' is a server-only field.");
             }
-            if iroh.authorized_keys_file.is_some() || iroh.authorized_keys.is_some() {
+            if iroh.authorized_clients_file.is_some() || iroh.authorized_clients.is_some() {
                 anyhow::bail!(
-                    "[iroh] 'authorized_keys' / 'authorized_keys_file' are server-only fields."
+                    "[iroh] 'authorized_clients' / 'authorized_clients_file' are server-only fields."
                 );
             }
             if iroh.auth_key_file.is_some() || iroh.auth_key.is_some() {
@@ -669,9 +672,9 @@ mod tests {
     }
 
     #[test]
-    fn client_rejects_server_authorized_keys_field() {
+    fn client_rejects_server_authorized_clients_field() {
         let cfg = client_config_with_iroh(IrohConfig {
-            authorized_keys_file: Some("authorized_keys".into()),
+            authorized_clients_file: Some("authorized_clients".into()),
             ..Default::default()
         });
         let err = cfg.validate(ConfigSource::File).unwrap_err();
@@ -751,39 +754,39 @@ mod tests {
     }
 
     #[test]
-    fn server_rejects_inline_authorized_keys_from_file() {
+    fn server_rejects_inline_authorized_clients_from_file() {
         let cfg = server_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["mldsa87-sha384:key".into()]),
+            authorized_clients: Some(vec!["mldsa87-sha384:key".into()]),
             ..Default::default()
         });
         let err = cfg.validate(ConfigSource::File).unwrap_err();
-        assert!(err.to_string().contains("Inline 'authorized_keys'"));
+        assert!(err.to_string().contains("Inline 'authorized_clients'"));
     }
 
     #[test]
-    fn server_allows_inline_authorized_keys_from_stdin() {
+    fn server_allows_inline_authorized_clients_from_stdin() {
         let cfg = server_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["mldsa87-sha384:key".into()]),
+            authorized_clients: Some(vec!["mldsa87-sha384:key".into()]),
             ..Default::default()
         });
         assert!(cfg.validate(ConfigSource::Stdin).is_ok());
     }
 
     #[test]
-    fn server_rejects_both_authorized_keys_forms() {
+    fn server_rejects_both_authorized_clients_forms() {
         let cfg = server_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["mldsa87-sha384:key".into()]),
-            authorized_keys_file: Some("authorized_keys".into()),
+            authorized_clients: Some(vec!["mldsa87-sha384:key".into()]),
+            authorized_clients_file: Some("authorized_clients".into()),
             ..Default::default()
         });
         let err = cfg.validate(ConfigSource::Stdin).unwrap_err();
-        assert!(err.to_string().contains("only one of 'authorized_keys'"));
+        assert!(err.to_string().contains("only one of 'authorized_clients'"));
     }
 
     #[test]
-    fn server_rejects_empty_inline_authorized_keys() {
+    fn server_rejects_empty_inline_authorized_clients() {
         let cfg = server_config_with_iroh(IrohConfig {
-            authorized_keys: Some(Vec::new()),
+            authorized_clients: Some(Vec::new()),
             ..Default::default()
         });
         let err = cfg.validate(ConfigSource::Stdin).unwrap_err();
@@ -801,9 +804,9 @@ mod tests {
     }
 
     #[test]
-    fn client_rejects_server_inline_authorized_keys() {
+    fn client_rejects_server_inline_authorized_clients() {
         let cfg = client_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["mldsa87-sha384:key".into()]),
+            authorized_clients: Some(vec!["mldsa87-sha384:key".into()]),
             ..Default::default()
         });
         let err = cfg.validate(ConfigSource::Stdin).unwrap_err();
@@ -868,11 +871,16 @@ mod tests {
         );
 
         let cfg: ServerConfig = serde_json::from_str(
-            r#"{"role":"server","iroh":{"authorized_keys":["mldsa87-sha384:a","mldsa87-sha384:b c"]}}"#,
+            r#"{"role":"server","iroh":{"authorized_clients":["mldsa87-sha384:a","mldsa87-sha384:b c"]}}"#,
         )
         .unwrap();
         assert_eq!(
-            cfg.iroh().unwrap().authorized_keys.as_ref().unwrap().len(),
+            cfg.iroh()
+                .unwrap()
+                .authorized_clients
+                .as_ref()
+                .unwrap()
+                .len(),
             2
         );
     }

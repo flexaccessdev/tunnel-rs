@@ -1,7 +1,7 @@
 # Expose internal Docker services via tunnel-rs, without publishing any port.
 #
 # Setup walkthrough and client commands: ../README.md#docker
-# Requires server.key, server_auth.key and authorized_keys in this directory
+# Requires server.key, server_auth.key and authorized_clients in this directory
 # (steps 1-2 there).
 
 services:
@@ -33,12 +33,12 @@ services:
       - /secrets/server.key
       - --auth-key-file
       - /secrets/server_auth.key
-      - --authorized-keys-file
-      - /secrets/authorized_keys
+      - --authorized-clients-file
+      - /secrets/authorized_clients
     volumes:
       - ./server.key:/secrets/server.key:ro
       - ./server_auth.key:/secrets/server_auth.key:ro
-      - ./authorized_keys:/secrets/authorized_keys:ro
+      - ./authorized_clients:/secrets/authorized_clients:ro
     depends_on:
       - web
       - db

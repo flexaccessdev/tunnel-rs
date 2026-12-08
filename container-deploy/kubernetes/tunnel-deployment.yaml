@@ -45,8 +45,8 @@ spec:
             - /secrets/server.key
             - --auth-key-file
             - /secrets/server_auth.key
-            - --authorized-keys-file
-            - /secrets/authorized_keys
+            - --authorized-clients-file
+            - /secrets/authorized_clients
             - --max-sessions
             - "20"
           volumeMounts:

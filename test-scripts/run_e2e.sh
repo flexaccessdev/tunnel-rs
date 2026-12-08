@@ -291,11 +291,12 @@ resolve_flexaccess_keys_bin "$WORK"
 "$KEYS_BIN" generate-auth-key > "$WORK/client.key"
 "$KEYS_BIN" generate-auth-key > "$WORK/unauthorized.key"
 
-# An authorized-keys entry names a key by its SHA-384: mldsa87-sha384: and 64
-# unpadded base64url characters, followed here by a comment naming the key.
-AUTHORIZED_ENTRY="$("$KEYS_BIN" show-auth-key --private-key-file "$WORK/client.key") e2e client"
-if [[ ! "$AUTHORIZED_ENTRY" =~ ^mldsa87-sha384:[A-Za-z0-9_-]{64}\ e2e\ client$ ]]; then
-    echo "ERROR: generated authorized-keys entry has an unexpected format" >&2
+# A public key ID names a key by its SHA-384: mldsa87-sha384: and 64 unpadded
+# base64url characters. Followed, as here, by a comment naming the client, it
+# is an authorized-clients entry.
+AUTHORIZED_CLIENT_ENTRY="$("$KEYS_BIN" show-auth-key --private-key-file "$WORK/client.key") e2e client"
+if [[ ! "$AUTHORIZED_CLIENT_ENTRY" =~ ^mldsa87-sha384:[A-Za-z0-9_-]{64}\ e2e\ client$ ]]; then
+    echo "ERROR: generated public key ID has an unexpected format" >&2
     echo "       (is FLEXACCESS_KEYS_BIN=$KEYS_BIN older than v0.0.6?)" >&2
     exit 1
 fi
@@ -391,14 +392,14 @@ with open(sys.argv[3]) as key_file:
 iroh = {
     "secret": secret,
     "auth_key": auth_key,
-    "authorized_keys": [sys.argv[1]],
+    "authorized_clients": [sys.argv[1]],
     "allowed_sources": {"tcp": ["127.0.0.0/8"], "udp": ["127.0.0.0/8"]},
 }
 iroh.update(json.loads(sys.stdin.readline()))
 if sys.argv[2]:
     iroh["relay_quic_addr_discovery"] = sys.argv[2] == "true"
 print(json.dumps({"role": "server", "iroh": iroh}))
-' "$AUTHORIZED_ENTRY" "$RELAY_QAD" "$WORK/server_auth.key"
+' "$AUTHORIZED_CLIENT_ENTRY" "$RELAY_QAD" "$WORK/server_auth.key"
 )"
 
 log "Starting tunnel-rs server..."

@@ -97,10 +97,10 @@ enum Command {
         #[arg(long)]
         relay_only: bool,
 
-        /// Path to an SSH-like file of `mldsa87-sha384:` entries naming the
-        /// authorized clients' ML-DSA-87 keys.
+        /// Path to the authorized-clients file: an SSH-like list of the
+        /// `mldsa87-sha384:` public key IDs of the clients this server admits.
         #[arg(long, value_name = "FILE")]
-        authorized_keys_file: Option<PathBuf>,
+        authorized_clients_file: Option<PathBuf>,
 
         /// Path to the server's ML-DSA-87 auth key, proved to every client.
         /// Clients pin its fingerprint, which the server logs at startup.
@@ -210,8 +210,8 @@ fn normalize_optional_endpoint(value: Option<String>) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// Where the server reads the ML-DSA-87 public keys it accepts from.
-enum AuthorizedKeysSource {
+/// Where the server reads its authorized clients from.
+enum AuthorizedClientsSource {
     File(PathBuf),
     /// Inline entries from a `--config-stdin` config.
     Inline(Vec<String>),
@@ -225,26 +225,26 @@ enum PrivateKeySource {
     Inline(String, &'static str),
 }
 
-/// Load the server's authorized keys, rejecting a source that holds none.
-fn load_authorized_keys(source: AuthorizedKeysSource) -> Result<auth::AuthorizedKeys> {
-    let (keys, origin) = match source {
-        AuthorizedKeysSource::File(path) => {
+/// Load the server's authorized clients, rejecting a source that holds none.
+fn load_authorized_clients(source: AuthorizedClientsSource) -> Result<auth::AuthorizedClients> {
+    let (clients, origin) = match source {
+        AuthorizedClientsSource::File(path) => {
             let path = expand_tilde(&path);
             let origin = path.display().to_string();
-            (flexaccess_keys::load_authorized_keys(&path)?, origin)
+            (flexaccess_keys::load_authorized_clients(&path)?, origin)
         }
-        AuthorizedKeysSource::Inline(entries) => {
-            let origin = "[iroh].authorized_keys".to_string();
+        AuthorizedClientsSource::Inline(entries) => {
+            let origin = "[iroh].authorized_clients".to_string();
             (
-                flexaccess_keys::parse_authorized_key_entries(&entries, &origin)?,
+                flexaccess_keys::parse_authorized_client_entries(&entries, &origin)?,
                 origin,
             )
         }
     };
-    if keys.is_empty() {
-        anyhow::bail!("No ML-DSA-87 public keys found in {}", origin);
+    if clients.is_empty() {
+        anyhow::bail!("No authorized clients found in {}", origin);
     }
-    Ok(keys.into())
+    Ok(clients.into())
 }
 
 /// Load an ML-DSA-87 auth key.
@@ -275,7 +275,7 @@ struct ServerIrohParams {
     relay_urls: Vec<String>,
     relay_auth_token: Option<String>,
     relay_quic_addr_discovery: Option<bool>,
-    authorized_keys: Option<AuthorizedKeysSource>,
+    authorized_clients: Option<AuthorizedClientsSource>,
     auth_key: Option<PrivateKeySource>,
     transport: TransportTuning,
 }
@@ -299,7 +299,7 @@ fn resolve_server_iroh_params(
         relay_urls,
         relay_auth_token,
         relay_quic_addr_discovery,
-        authorized_keys_file,
+        authorized_clients_file,
         auth_key_file,
         ..
     } = cli
@@ -338,15 +338,15 @@ fn resolve_server_iroh_params(
             .or_else(|| env("TUNNEL_RS_RELAY_AUTH_TOKEN"))
             .or(cfg.relay_auth_token.clone()),
         relay_quic_addr_discovery: relay_quic_addr_discovery.or(cfg.relay_quic_addr_discovery),
-        authorized_keys: authorized_keys_file
+        authorized_clients: authorized_clients_file
             .clone()
-            .or_else(|| env("TUNNEL_RS_AUTHORIZED_KEYS_FILE").map(PathBuf::from))
-            .or(cfg.authorized_keys_file.clone())
-            .map(AuthorizedKeysSource::File)
+            .or_else(|| env("TUNNEL_RS_AUTHORIZED_CLIENTS_FILE").map(PathBuf::from))
+            .or(cfg.authorized_clients_file.clone())
+            .map(AuthorizedClientsSource::File)
             .or_else(|| {
-                cfg.authorized_keys
+                cfg.authorized_clients
                     .clone()
-                    .map(AuthorizedKeysSource::Inline)
+                    .map(AuthorizedClientsSource::Inline)
             }),
         auth_key: auth_key_file
             .clone()
@@ -574,7 +574,7 @@ async fn run_inner() -> Result<()> {
                 relay_urls,
                 relay_auth_token,
                 relay_quic_addr_discovery,
-                authorized_keys,
+                authorized_clients,
                 auth_key,
                 transport,
             } = resolve_server_iroh_params(&command, cfg.iroh(), env_var_opt);
@@ -585,15 +585,15 @@ async fn run_inner() -> Result<()> {
             )
             .map_err(TunnelError::config)?;
             let secret = resolve_iroh_secret(secret, secret_file)?;
-            let authorized_keys = authorized_keys.ok_or_else(|| {
+            let authorized_clients = authorized_clients.ok_or_else(|| {
                 TunnelError::config(anyhow::anyhow!(
-                    "Authentication requires --authorized-keys-file, \
-                     TUNNEL_RS_AUTHORIZED_KEYS_FILE, [iroh].authorized_keys_file, \
-                     or [iroh].authorized_keys."
+                    "Authentication requires --authorized-clients-file, \
+                     TUNNEL_RS_AUTHORIZED_CLIENTS_FILE, [iroh].authorized_clients_file, \
+                     or [iroh].authorized_clients."
                 ))
             })?;
-            let authorized_keys =
-                load_authorized_keys(authorized_keys).map_err(TunnelError::config)?;
+            let authorized_clients =
+                load_authorized_clients(authorized_clients).map_err(TunnelError::config)?;
             let auth_key = auth_key.ok_or_else(|| {
                 TunnelError::config(anyhow::anyhow!(
                     "The server proves an ML-DSA-87 auth key to every client: \
@@ -605,7 +605,7 @@ async fn run_inner() -> Result<()> {
                 .map_err(TunnelError::config)?
                 .into();
 
-            log::info!("Authorized client keys: {}", authorized_keys.len());
+            log::info!("Authorized clients: {}", authorized_clients.len());
             validate_transport_tuning(&transport, "iroh.transport")?;
 
             iroh_mode::run_multi_source_server(iroh_mode::MultiSourceServerConfig {
@@ -616,7 +616,7 @@ async fn run_inner() -> Result<()> {
                 relay_config,
                 relay_only: *relay_only,
                 auth_key,
-                authorized_keys,
+                authorized_clients,
                 transport,
             })
             .await
@@ -735,8 +735,8 @@ mod tests {
 
         assert!(parse_server_fingerprint("SHA256:abc").is_err());
         assert!(parse_server_fingerprint(&key.public_key().to_token()).is_err());
-        let entry = flexaccess_keys::AuthorizedKey::from(fingerprint).to_string();
-        assert!(parse_server_fingerprint(&entry).is_err());
+        let public_key_id = key.public_key().id().to_string();
+        assert!(parse_server_fingerprint(&public_key_id).is_err());
     }
 
     #[test]
