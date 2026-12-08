@@ -97,7 +97,8 @@ enum Command {
         #[arg(long)]
         relay_only: bool,
 
-        /// Path to an SSH-like file containing authorized ML-DSA-87 public keys.
+        /// Path to an SSH-like file of `mldsa87-sha384:` entries naming the
+        /// authorized clients' ML-DSA-87 keys.
         #[arg(long, value_name = "FILE")]
         authorized_keys_file: Option<PathBuf>,
 

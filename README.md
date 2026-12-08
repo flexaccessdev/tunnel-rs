@@ -163,13 +163,14 @@ Prebuilt binaries and `cargo install` alternatives are in its
 
 ```bash
 # 1. On the client machine - generate the private key and print its
-#    authorized-keys entry. Send only that entry to the server admin.
-flexaccess-keys generate-auth-key --output client.key
-flexaccess-keys show-auth-key --private-key-file client.key
-# Output: mldsa87-sha384:<64 base64url characters>
+#    authorized-keys entry (mldsa87-sha384:...). Send only client.entry to
+#    the server admin.
+flexaccess-keys generate-auth-key --output client.key &&
+  flexaccess-keys show-auth-key --private-key-file client.key > client.entry
 
-# 2. On the server machine - authorize that entry, with a comment naming the key
-printf '%s alice laptop\n' 'mldsa87-sha384:<64 base64url characters>' >> authorized_keys
+# 2. On the server machine - authorize that entry. A comment naming the key
+#    (such as "alice laptop") may follow it on the same line.
+cat client.entry >> authorized_keys
 
 # 3. On the server machine - generate the persistent identity to dial
 tunnel-rs generate-server-key --output ./server.key
@@ -658,7 +659,7 @@ are the reference for the commands and the format:
 # the one before succeeded
 flexaccess-keys generate-auth-key --output client.key &&
   entry=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
-  printf '%s alice laptop\n' "$entry" >> authorized_keys
+  printf '\n%s alice laptop\n' "$entry" >> authorized_keys
 
 # The server's key and the fingerprint its clients pin
 flexaccess-keys generate-auth-key --output server_auth.key

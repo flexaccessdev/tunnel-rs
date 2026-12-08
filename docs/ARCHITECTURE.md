@@ -406,8 +406,8 @@ flexaccess-keys show-auth-key --private-key-file alice.key > alice.entry
 flexaccess-keys generate-auth-key --output server_auth.key
 flexaccess-keys show-auth-key --private-key-file server_auth.key --fingerprint
 
-# Server — authorize Alice's entry, with a comment naming her key
-printf '%s alice\n' "$(cat alice.entry)" >> authorized_keys
+# Server — authorize Alice's entry
+cat alice.entry >> authorized_keys
 tunnel-rs server --auth-key-file ./server_auth.key \
   --authorized-keys-file ./authorized_keys ...
 
