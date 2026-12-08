@@ -26,7 +26,7 @@
 # Environment overrides:
 #   TUNNEL_RS_BIN   path to the tunnel-rs binary (default: cargo-built debug binary)
 #   FLEXACCESS_KEYS_BIN
-#                   path to the flexaccess-keys binary (v0.0.5 or later) used
+#                   path to the flexaccess-keys binary (v0.0.6 or later) used
 #                   for the ML-DSA-87 authentication keys (default: PATH if it
 #                   is the pinned version, else a download of the pinned
 #                   release)
@@ -287,19 +287,16 @@ read -r ENDPOINT_ID SECRET < <(
 # supplies the keys.
 source "$SCRIPT_DIR/flexaccess_keys_bin.sh"
 resolve_flexaccess_keys_bin "$WORK"
-"$KEYS_BIN" generate-auth-key "e2e server" > "$WORK/server_auth.key"
-"$KEYS_BIN" generate-auth-key "e2e client" > "$WORK/client.key"
-"$KEYS_BIN" show-auth-key --private-key-file "$WORK/client.key" > "$WORK/authorized_keys"
-"$KEYS_BIN" generate-auth-key "unauthorized e2e client" > "$WORK/unauthorized.key"
+"$KEYS_BIN" generate-auth-key > "$WORK/server_auth.key"
+"$KEYS_BIN" generate-auth-key > "$WORK/client.key"
+"$KEYS_BIN" generate-auth-key > "$WORK/unauthorized.key"
 
-# An ML-DSA-87 public key is 2592 bytes: 3456 unpadded base64url characters
-# after the 12-character prefix. The length is checked apart from the regex,
-# since macOS regex repetition counts stop at 255.
-AUTHORIZED_ENTRY="$(<"$WORK/authorized_keys")"
-if [[ ! "$AUTHORIZED_ENTRY" =~ ^(mldsa87-pub:[A-Za-z0-9_-]+)\ e2e\ client$ ]] ||
-    [[ "${#BASH_REMATCH[1]}" -ne 3468 ]]; then
-    echo "ERROR: generated authorized-key entry has an unexpected format" >&2
-    echo "       (is FLEXACCESS_KEYS_BIN=$KEYS_BIN older than v0.0.5?)" >&2
+# An authorized-keys entry names a key by its SHA-384: mldsa87-sha384: and 64
+# unpadded base64url characters, followed here by a comment naming the key.
+AUTHORIZED_ENTRY="$("$KEYS_BIN" show-auth-key --private-key-file "$WORK/client.key") e2e client"
+if [[ ! "$AUTHORIZED_ENTRY" =~ ^mldsa87-sha384:[A-Za-z0-9_-]{64}\ e2e\ client$ ]]; then
+    echo "ERROR: generated authorized-keys entry has an unexpected format" >&2
+    echo "       (is FLEXACCESS_KEYS_BIN=$KEYS_BIN older than v0.0.6?)" >&2
     exit 1
 fi
 log "Authentication keys generated with $("$KEYS_BIN" --version)"

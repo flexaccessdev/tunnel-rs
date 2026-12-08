@@ -734,6 +734,8 @@ mod tests {
 
         assert!(parse_server_fingerprint("SHA256:abc").is_err());
         assert!(parse_server_fingerprint(&key.public_key().to_token()).is_err());
+        let entry = flexaccess_keys::AuthorizedKey::from(fingerprint).to_string();
+        assert!(parse_server_fingerprint(&entry).is_err());
     }
 
     #[test]

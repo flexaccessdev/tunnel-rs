@@ -162,13 +162,14 @@ Prebuilt binaries and `cargo install` alternatives are in its
 [README](https://github.com/flexaccessdev/flexaccess-keys#installation).
 
 ```bash
-# 1. On the client machine; generate the private key, then derive its public
-#    entry separately. Send only the public entry to the server admin.
-flexaccess-keys generate-auth-key "alice laptop" > client.key
-flexaccess-keys show-auth-key --private-key-file client.key > client.authorized_key
+# 1. On the client machine - generate the private key and print its
+#    authorized-keys entry. Send only that entry to the server admin.
+flexaccess-keys generate-auth-key --output client.key
+flexaccess-keys show-auth-key --private-key-file client.key
+# Output: mldsa87-sha384:<64 base64url characters>
 
-# 2. On the server machine - authorize that entry
-cat client.authorized_key >> authorized_keys
+# 2. On the server machine - authorize that entry, with a comment naming the key
+printf '%s alice laptop\n' 'mldsa87-sha384:<64 base64url characters>' >> authorized_keys
 
 # 3. On the server machine - generate the persistent identity to dial
 tunnel-rs generate-server-key --output ./server.key
@@ -176,7 +177,7 @@ tunnel-rs generate-server-key --output ./server.key
 
 # 4. On the server machine - generate the server's auth key and print the
 #    fingerprint clients pin
-flexaccess-keys generate-auth-key "tunnel server" --output ./server_auth.key
+flexaccess-keys generate-auth-key --output ./server_auth.key
 flexaccess-keys show-auth-key --private-key-file ./server_auth.key --fingerprint
 # Output: SHA384:<64 base64url characters>
 ```
@@ -261,39 +262,56 @@ the binary from the
 [flexaccess-keys releases](https://github.com/flexaccessdev/flexaccess-keys/releases):
 
 ```bash
-# On the client: write a compact private key, then derive its public entry
+# On the client: write a compact private key, then print its authorized-keys entry
 mkdir -p ~/.config/tunnel-rs
-flexaccess-keys generate-auth-key "alice laptop" \
-  > ~/.config/tunnel-rs/client.key
+flexaccess-keys generate-auth-key --output ~/.config/tunnel-rs/client.key
 flexaccess-keys show-auth-key \
   --private-key-file ~/.config/tunnel-rs/client.key
-# stdout: mldsa87-pub:<urlsafe-base64-public-key> alice laptop
+# stdout: mldsa87-sha384:<64 base64url characters>
 ```
 
 The private key file is compact and self-describing. Only the 32-byte seed is
-stored; the 2592-byte public key in the header is what the server authorizes:
+stored; each value above it sits on a line of its own, so it can be copied by
+selecting its line:
 
 ```text
 # ML-DSA-87 authentication key
-# Created: 2024-09-13T22:22:33Z
-# Public key: mldsa87-pub:<urlsafe-base64-public-key> alice laptop
+# Created: 2026-12-03T19:00:00Z
+#
+# Authorized-keys entry: to authorize this key, add this line to a server's
+# authorized-keys file, optionally followed by a space and a comment naming
+# the key (such as "alice laptop").
+mldsa87-sha384:<64 base64url characters>
+#
+# Server fingerprint: if this is a server's key, its clients pin this line.
+SHA384:<64 base64url characters>
+#
+# Private key, keep secret:
 mldsa87-sec:<urlsafe-base64-private-seed>
 ```
 
 See the shared repository's
 [key-format specification](https://github.com/flexaccessdev/flexaccess-keys/blob/main/docs/key-format.md)
-for the canonical encoding and authorized-keys grammar. To reprint the public
-entry for a key you already have, use `flexaccess-keys show-auth-key`.
+for the canonical encoding and authorized-keys grammar. To reprint the
+authorized-keys entry for a key you already have, use
+`flexaccess-keys show-auth-key`.
 
-Add the generated public entry to the server's `authorized_keys` file. A single
-space separates the key from its comment, and the comment runs to end of line;
-it identifies the client in successful-authentication logs:
+Add the `mldsa87-sha384:` entry to the server's `authorized_keys` file. It names
+the client's key by the SHA-384 of its public key; the client presents the full
+key when it connects, and the server accepts it when its hash is listed and its
+signature verifies. Whitespace separates the entry from an optional comment,
+which runs to end of line and identifies the client in successful-authentication
+logs:
 
 ```text
 # Blank lines and comment lines are ignored.
-mldsa87-pub:<urlsafe-base64-public-key> alice laptop
-mldsa87-pub:<urlsafe-base64-public-key> bob workstation
+mldsa87-sha384:<64 base64url characters> alice laptop
+mldsa87-sha384:<64 base64url characters> bob workstation
 ```
+
+The `SHA384:` server fingerprint names the same hash with a different prefix, so
+neither can be pasted where the other belongs: a server refuses a `SHA384:` line
+in `authorized_keys`, and a client refuses a `mldsa87-sha384:` server fingerprint.
 
 ### Configuration File
 
@@ -320,7 +338,7 @@ the server's authentication does not rest on iroh's Ed25519 EndpointId. It is
 the same key format as the client's, generated with the same CLI:
 
 ```bash
-flexaccess-keys generate-auth-key "tunnel server" --output ./server_auth.key
+flexaccess-keys generate-auth-key --output ./server_auth.key
 flexaccess-keys show-auth-key --private-key-file ./server_auth.key --fingerprint
 # stdout: SHA384:<64 base64url characters>
 ```
@@ -379,7 +397,7 @@ secret_file = "./server.key"
 | `--config-stdin` | false | Read JSON config from stdin for automation/IPC (use `-c` for normal usage) |
 | `--allowed-tcp` | - | Allowed TCP networks in CIDR notation (repeatable) |
 | `--allowed-udp` | - | Allowed UDP networks in CIDR notation (repeatable) |
-| `--authorized-keys-file` | required | Path to SSH-like file containing authorized ML-DSA-87 public keys. Required unless the keys come from `[iroh].authorized_keys_file` or, with `--config-stdin`, an inline `[iroh].authorized_keys` |
+| `--authorized-keys-file` | required | Path to SSH-like file of `mldsa87-sha384:` entries naming the authorized clients' ML-DSA-87 keys. Required unless the keys come from `[iroh].authorized_keys_file` or, with `--config-stdin`, an inline `[iroh].authorized_keys` |
 | `--auth-key-file` | required | Path to the server's ML-DSA-87 auth key, proved to every client (clients pin its fingerprint, logged at startup). Required unless the key comes from `[iroh].auth_key_file` or, with `--config-stdin`, an inline `[iroh].auth_key` |
 | `--max-sessions` | 100 | Maximum concurrent sessions |
 | `--secret-file` | - | Path to secret key file for persistent server identity |
@@ -446,7 +464,7 @@ secret_file = "./server.key"
 # relay_urls = ["https://relay1.example.com", "https://relay2.example.com"]
 max_sessions = 100
 
-# ML-DSA-87 public keys, one per line with optional trailing comments
+# mldsa87-sha384: entries, one per line with optional trailing comments
 authorized_keys_file = "/etc/tunnel-rs/authorized_keys"
 
 # The server's own ML-DSA-87 auth key; clients pin its fingerprint
@@ -569,8 +587,8 @@ server_config = {
         "auth_key": "mldsa87-sec:<urlsafe base64 private seed>",
         # one authorized_keys line per element, comments and all
         "authorized_keys": [
-            "mldsa87-pub:<urlsafe base64 public key> alice laptop",
-            "mldsa87-pub:<urlsafe base64 public key> bob desktop",
+            "mldsa87-sha384:<64 base64url characters> alice laptop",
+            "mldsa87-sha384:<64 base64url characters> bob desktop",
         ],
         "allowed_sources": {"tcp": ["127.0.0.0/8"]},
     },
@@ -625,11 +643,9 @@ The connection-level receive window uses iroh's default. If `send_window` is omi
 
 Authentication keys, the clients' and the server's, are managed by the standalone
 [`flexaccess-keys`](https://github.com/flexaccessdev/flexaccess-keys) CLI,
-which provides `generate-auth-key` and `show-auth-key` with the exact behavior
-tunnel-rs's built-in commands used to have (they were removed in 0.6):
-age-style key files on stdout, `--output` files with mode `0600` that are not
-overwritten without `--force`, `--json` automation modes, and stderr reserved
-for errors. Install it with the one-line installer
+which provides `generate-auth-key` and `show-auth-key`: age-style key files on
+stdout, `--output` files with mode `0600` that are not overwritten without
+`--force`, `--json` automation modes, and stderr reserved for errors. Install it with the one-line installer
 (`curl -sSL https://flexaccessdev.github.io/flexaccess-keys/install.sh | bash`)
 or download it from the
 [flexaccess-keys releases](https://github.com/flexaccessdev/flexaccess-keys/releases)
@@ -638,9 +654,14 @@ page; that repository's README and
 are the reference for the commands and the format:
 
 ```bash
-flexaccess-keys generate-auth-key "alice laptop" > client.key
-flexaccess-keys show-auth-key --private-key-file client.key >> authorized_keys
-flexaccess-keys generate-auth-key "tunnel server" --output server_auth.key
+# Authorize a new client key, with a comment naming it; each step runs only if
+# the one before succeeded
+flexaccess-keys generate-auth-key --output client.key &&
+  entry=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
+  printf '%s alice laptop\n' "$entry" >> authorized_keys
+
+# The server's key and the fingerprint its clients pin
+flexaccess-keys generate-auth-key --output server_auth.key
 flexaccess-keys show-auth-key --private-key-file server_auth.key --fingerprint
 ```
 

@@ -6,9 +6,10 @@
 # download of the pinned release into the work directory passed as $1. The
 # pin matches the
 # flexaccess-keys crate tunnel-rs builds against (through flexaccess-iroh), so
+# its key files and authorized-keys entries are the ones the server reads and
 # its SHA384 fingerprints are the ones the server logs.
 
-FLEXACCESS_KEYS_VERSION="v0.0.5"
+FLEXACCESS_KEYS_VERSION="v0.0.6"
 
 resolve_flexaccess_keys_bin() {
     local work="$1"
@@ -22,15 +23,15 @@ resolve_flexaccess_keys_bin() {
         case "$(uname -s)-$(uname -m)" in
             Linux-x86_64)
                 suffix="linux-amd64"
-                sha256="1e990d49f2b31b888635620b799750c764c70bcadda4ad1296695793dd43e237"
+                sha256="aeb12e74bd202322298c53e472fddb4e1a1829fd89675ada0ed0c275f706e07b"
                 ;;
             Linux-aarch64 | Linux-arm64)
                 suffix="linux-arm64"
-                sha256="f798a58027744be2623de7347c177f8e099b1445aac8e52d3af535a47c34f9a3"
+                sha256="20cfb1d8ff2ed6a9c539665f68bead6322441f78f36745e18732d55277325233"
                 ;;
             Darwin-arm64)
                 suffix="macos-arm64"
-                sha256="d1db42b1f0613bf66da4dc257c8a6296df3d08234d1bfefd030a368d65454e45"
+                sha256="30a6ca5bb9fe392ae390d999106f54f8bdac8a29aa5d6aee0c5a142b28743d09"
                 ;;
             *)
                 echo "ERROR: no flexaccess-keys release binary for $(uname -s)/$(uname -m); set FLEXACCESS_KEYS_BIN" >&2

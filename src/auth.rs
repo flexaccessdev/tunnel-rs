@@ -3,9 +3,10 @@
 //!
 //! Key management is delegated to the
 //! [flexaccess-keys](https://github.com/flexaccessdev/flexaccess-keys)
-//! repository: the `mldsa87-sec:` / `mldsa87-pub:` format, `SHA384:`
-//! fingerprints, key files, authorized-keys parsing, and the key-generation
-//! CLI all live there. The transcript itself — each side signing its
+//! repository: the `mldsa87-sec:` / `mldsa87-pub:` format, the public key's
+//! SHA-384 as a `mldsa87-sha384:` authorized-keys entry or a `SHA384:` server
+//! fingerprint, key files, authorized-keys parsing, and the key-generation CLI
+//! all live there. The transcript itself — each side signing its
 //! connection's TLS exporter output, on ML-KEM-1024 sessions only — is
 //! [`flexaccess_iroh::auth`]. This module owns only the tunnel-rs context and
 //! the authorization decision.
@@ -110,7 +111,7 @@ mod tests {
     use std::io::Write;
     use std::time::UNIX_EPOCH;
 
-    use flexaccess_keys::PrivateKey;
+    use flexaccess_keys::{AuthorizedKey, PrivateKey};
     use iroh::RelayMode;
     use iroh::endpoint::{Endpoint, presets};
     use tempfile::NamedTempFile;
@@ -123,9 +124,9 @@ mod tests {
         PrivateKey::from_seed(&[seed; flexaccess_keys::SEED_LENGTH]).unwrap()
     }
 
-    fn private_key_file(seed: u8, comment: &str) -> NamedTempFile {
+    fn private_key_file(seed: u8) -> NamedTempFile {
         let mut file = NamedTempFile::new().unwrap();
-        let content = private_key(seed).to_key_file(comment, UNIX_EPOCH).unwrap();
+        let content = private_key(seed).to_key_file(UNIX_EPOCH);
         file.write_all(content.as_bytes()).unwrap();
         file
     }
@@ -134,13 +135,12 @@ mod tests {
         let mut file = NamedTempFile::new().unwrap();
         writeln!(file, "# tunnel-rs clients").unwrap();
         writeln!(file).unwrap();
-        writeln!(
-            file,
-            "{}",
-            private_key(seed).authorized_key(comment).unwrap()
-        )
-        .unwrap();
+        writeln!(file, "{}", authorized_key(seed, comment)).unwrap();
         file
+    }
+
+    fn authorized_key(seed: u8, comment: &str) -> AuthorizedKey {
+        AuthorizedKey::new(private_key(seed).public_key().fingerprint(), comment).unwrap()
     }
 
     fn load_authorized_keys(file: &NamedTempFile) -> AuthorizedKeys {
@@ -173,14 +173,12 @@ mod tests {
     async fn shared_key_files_authenticate_both_ways() {
         let client = endpoint().await;
         let server = endpoint().await;
-        let server_key: ServerKey =
-            flexaccess_keys::load_private_key(private_key_file(1, "tunnel server").path())
-                .unwrap()
-                .into();
-        let client_key: ClientKey =
-            flexaccess_keys::load_private_key(private_key_file(42, "alice laptop").path())
-                .unwrap()
-                .into();
+        let server_key: ServerKey = flexaccess_keys::load_private_key(private_key_file(1).path())
+            .unwrap()
+            .into();
+        let client_key: ClientKey = flexaccess_keys::load_private_key(private_key_file(42).path())
+            .unwrap()
+            .into();
         let authorized_keys = load_authorized_keys(&authorized_keys_file(42, "alice laptop"));
         let (dialed, accepted) = connect(&client, &server).await;
 
@@ -250,8 +248,8 @@ mod tests {
     #[test]
     fn inline_key_file_and_entries_use_the_shared_parser() {
         let key = private_key(42);
-        let key_file = key.to_key_file("alice laptop", UNIX_EPOCH).unwrap();
-        let entry = key.authorized_key("alice laptop").unwrap().to_string();
+        let key_file = key.to_key_file(UNIX_EPOCH);
+        let entry = authorized_key(42, "alice laptop").to_string();
         let client_key: ClientKey =
             flexaccess_keys::parse_private_key(&key_file, "[iroh].private_key")
                 .unwrap()
@@ -263,6 +261,10 @@ mod tests {
 
         assert_eq!(authorized_keys.len(), 1);
         assert_eq!(client_key.public_key(), key.public_key());
+        assert_eq!(
+            authorized_keys.0.comment(&key.public_key()),
+            Some("alice laptop")
+        );
     }
 
     #[test]
