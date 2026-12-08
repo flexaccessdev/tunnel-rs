@@ -815,8 +815,8 @@ checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
 
 [[package]]
 name = "flexaccess-iroh"
-version = "0.0.32"
-source = "git+https://github.com/flexaccessdev/flexaccess-iroh?tag=v0.0.32#4238b8c83ff912fff805dadcb2659a35089f94d5"
+version = "0.0.33"
+source = "git+https://github.com/flexaccessdev/flexaccess-iroh?tag=v0.0.33#e45d65e2a0ec2ea0e3de71906ce90eaefb7541d2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -833,8 +833,8 @@ dependencies = [
 
 [[package]]
 name = "flexaccess-keys"
-version = "0.0.5"
-source = "git+https://github.com/flexaccessdev/flexaccess-keys?tag=v0.0.5#1d80c08a18cc71e1552e9637494ca1ac6889d3d3"
+version = "0.0.6"
+source = "git+https://github.com/flexaccessdev/flexaccess-keys?tag=v0.0.6#60d23b3eae9be0301a6fc1b10e57411ba9b8f2c4"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -3505,7 +3505,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "tunnel-rs"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",

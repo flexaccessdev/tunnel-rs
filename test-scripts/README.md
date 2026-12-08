@@ -23,7 +23,7 @@ serialize the runtime configurations, and pipes each configuration directly to
 `--config-stdin`. Clients pin the server's key by the fingerprint the server
 logs at startup, which must match the one `flexaccess-keys show-auth-key
 --fingerprint` prints for the key file. It checks the server key file headers and `0600`
-permissions and the authorized-key entry format, verifies that an unlisted
+permissions and the `mldsa87-sha384:` authorized-keys entry format, verifies that an unlisted
 client key is rejected with the authentication exit code, and that a client
 pinning another server key refuses the server with the same exit code without
 opening its listener. That such a client sends the server nothing first is a
@@ -128,7 +128,7 @@ production Cloudflare Tunnel setup that serves the relay over a single TCP port
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `TUNNEL_RS_BIN` | `target/debug/tunnel-rs` | Path to the tunnel-rs binary |
-| `FLEXACCESS_KEYS_BIN` | `flexaccess-keys` on `PATH` if it is the pinned version, else a checksum-verified download of the pinned release | Path to the flexaccess-keys CLI that generates the ML-DSA-87 keys (v0.0.5 or later) |
+| `FLEXACCESS_KEYS_BIN` | `flexaccess-keys` on `PATH` if it is the pinned version, else a checksum-verified download of the pinned release | Path to the flexaccess-keys CLI that generates the ML-DSA-87 keys (v0.0.6 or later) |
 | `READY_TIMEOUT` | `60` | Seconds to wait for each process to become ready |
 | `KEEP_LOGS` | `0` | Set to `1` to keep the temporary log directory for inspection; it contains no secret-bearing configs |
 | `RELAY_URL` | _(unset)_ | Fallback custom relays, whitespace-separated, used **only** when no `--relay-url` flag is given (prefer the flag) |

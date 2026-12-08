@@ -72,20 +72,21 @@ max_sessions = 100
 # client sends anything. Clients pin its fingerprint, which the server logs at
 # startup ("Server auth key fingerprint:"). Generate it and print the
 # fingerprint with:
-#   flexaccess-keys generate-auth-key "tunnel server" --output server_auth.key
+#   flexaccess-keys generate-auth-key --output server_auth.key
 #   flexaccess-keys show-auth-key --private-key-file server_auth.key --fingerprint
 # Replacing this key means updating every client's server_fingerprint.
 auth_key_file = "/etc/tunnel-rs/server_auth.key"
 
 # Clients prove possession of an ML-DSA-87 private key once the server's proof
-# checked out. Generate a client key, then derive its authorized-key entry:
-#   flexaccess-keys generate-auth-key "alice laptop" > client.key
-#   flexaccess-keys show-auth-key --private-key-file client.key >> authorized_keys
+# checked out. Generate a client key, then print its authorized-keys entry:
+#   flexaccess-keys generate-auth-key --output client.key
+#   flexaccess-keys show-auth-key --private-key-file client.key
 #
 # Add the entry to the authorized_keys_file below (NOT to this config file).
 # Blank lines and lines starting with # are ignored.
-# File format: mldsa87-pub:<unpadded url-safe base64 2592-byte public key>[ comment]
-# Whitespace separates the key from the comment, which runs to end of line.
+# File format: mldsa87-sha384:<64 base64url characters: SHA-384 of the public key>[ comment]
+# Whitespace separates the entry from the comment, which runs to end of line
+# and names the client in authentication logs.
 authorized_keys_file = "/etc/tunnel-rs/authorized_keys"
 
 # For automation there are also an inline 'auth_key' and an inline

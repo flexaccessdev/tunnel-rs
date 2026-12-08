@@ -753,7 +753,7 @@ mod tests {
     #[test]
     fn server_rejects_inline_authorized_keys_from_file() {
         let cfg = server_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["mldsa87-pub:key".into()]),
+            authorized_keys: Some(vec!["mldsa87-sha384:key".into()]),
             ..Default::default()
         });
         let err = cfg.validate(ConfigSource::File).unwrap_err();
@@ -763,7 +763,7 @@ mod tests {
     #[test]
     fn server_allows_inline_authorized_keys_from_stdin() {
         let cfg = server_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["mldsa87-pub:key".into()]),
+            authorized_keys: Some(vec!["mldsa87-sha384:key".into()]),
             ..Default::default()
         });
         assert!(cfg.validate(ConfigSource::Stdin).is_ok());
@@ -772,7 +772,7 @@ mod tests {
     #[test]
     fn server_rejects_both_authorized_keys_forms() {
         let cfg = server_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["mldsa87-pub:key".into()]),
+            authorized_keys: Some(vec!["mldsa87-sha384:key".into()]),
             authorized_keys_file: Some("authorized_keys".into()),
             ..Default::default()
         });
@@ -803,7 +803,7 @@ mod tests {
     #[test]
     fn client_rejects_server_inline_authorized_keys() {
         let cfg = client_config_with_iroh(IrohConfig {
-            authorized_keys: Some(vec!["mldsa87-pub:key".into()]),
+            authorized_keys: Some(vec!["mldsa87-sha384:key".into()]),
             ..Default::default()
         });
         let err = cfg.validate(ConfigSource::Stdin).unwrap_err();
@@ -868,7 +868,7 @@ mod tests {
         );
 
         let cfg: ServerConfig = serde_json::from_str(
-            r#"{"role":"server","iroh":{"authorized_keys":["mldsa87-pub:a","mldsa87-pub:b c"]}}"#,
+            r#"{"role":"server","iroh":{"authorized_keys":["mldsa87-sha384:a","mldsa87-sha384:b c"]}}"#,
         )
         .unwrap();
         assert_eq!(
