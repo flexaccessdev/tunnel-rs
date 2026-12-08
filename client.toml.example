@@ -28,12 +28,12 @@ server_fingerprint = "SHA384:<64 base64url characters>"
 # ML-DSA-87 private key used only for post-connect authentication.
 # Generate it with the flexaccess-keys CLI:
 #   flexaccess-keys generate-auth-key --output ~/.config/tunnel-rs/client.key
-# Print its authorized-keys entry (mldsa87-sha384:...) and give it to the
+# Print its public key ID (mldsa87-sha384:...) and give it to the
 # server administrator; the same command reprints it whenever needed:
 #   flexaccess-keys show-auth-key --private-key-file ~/.config/tunnel-rs/client.key
 #
 # The key file names its key type and creation stamp, then the key's
-# authorized-keys entry and server fingerprint, each on its own line, and
+# public key ID and server fingerprint, each on its own line, and
 # finally one short private-key line holding the 32-byte seed (all base64 is
 # unpadded URL-safe; '#' lines are skipped when the key is loaded):
 #   # ML-DSA-87 authentication key

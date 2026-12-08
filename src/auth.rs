@@ -4,16 +4,17 @@
 //! Key management is delegated to the
 //! [flexaccess-keys](https://github.com/flexaccessdev/flexaccess-keys)
 //! repository: the `mldsa87-sec:` / `mldsa87-pub:` format, the public key's
-//! SHA-384 as a `mldsa87-sha384:` authorized-keys entry or a `SHA384:` server
-//! fingerprint, key files, authorized-keys parsing, and the key-generation CLI
-//! all live there. The transcript itself — each side signing its
+//! SHA-384 as a `mldsa87-sha384:` public key ID or a `SHA384:` server
+//! fingerprint, key files, authorized-clients parsing, and the key-generation
+//! CLI all live there. The transcript itself — each side signing its
 //! connection's TLS exporter output, on ML-KEM-1024 sessions only — is
 //! [`flexaccess_iroh::auth`]. This module owns only the tunnel-rs context and
 //! the authorization decision.
 //!
 //! On every connection the server proves its key first; the client checks it
 //! against the fingerprint it pinned before it sends anything else, then
-//! proves its own key, which the server must find in its authorized keys.
+//! proves its own key, which the server must find among its authorized
+//! clients.
 
 use std::io::IsTerminal;
 
@@ -29,17 +30,18 @@ pub use flexaccess_iroh::flexaccess_keys::Fingerprint;
 /// another program sharing the key format never passes here.
 const AUTH_CONTEXT: &[u8] = b"tunnel-rs-auth-v1";
 
-/// ML-DSA-87 public keys accepted by the server.
+/// The clients the server admits, each named by its ML-DSA-87 key's public
+/// key ID.
 #[derive(Clone, Default, Debug)]
-pub struct AuthorizedKeys(flexaccess_keys::AuthorizedKeys);
+pub struct AuthorizedClients(flexaccess_keys::AuthorizedClients);
 
-impl From<flexaccess_keys::AuthorizedKeys> for AuthorizedKeys {
-    fn from(keys: flexaccess_keys::AuthorizedKeys) -> Self {
-        Self(keys)
+impl From<flexaccess_keys::AuthorizedClients> for AuthorizedClients {
+    fn from(clients: flexaccess_keys::AuthorizedClients) -> Self {
+        Self(clients)
     }
 }
 
-impl AuthorizedKeys {
+impl AuthorizedClients {
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -51,8 +53,8 @@ impl AuthorizedKeys {
     /// Verify a client's proof for `conn`: the presented `public_key` token
     /// must be authorized and `signature` its proof of this session.
     ///
-    /// Returns the authorized-key comment when the proof is valid, `None` for
-    /// an unknown key or an invalid proof, and an error for a malformed key.
+    /// Returns the authorized client's comment when the proof is valid, `None`
+    /// for an unknown key or an invalid proof, and an error for a malformed key.
     pub fn verify_client<'a>(
         &'a self,
         conn: &Connection,
@@ -111,7 +113,7 @@ mod tests {
     use std::io::Write;
     use std::time::UNIX_EPOCH;
 
-    use flexaccess_keys::{AuthorizedKey, PrivateKey};
+    use flexaccess_keys::{AuthorizedClient, PrivateKey};
     use iroh::RelayMode;
     use iroh::endpoint::{Endpoint, presets};
     use tempfile::NamedTempFile;
@@ -131,20 +133,20 @@ mod tests {
         file
     }
 
-    fn authorized_keys_file(seed: u8, comment: &str) -> NamedTempFile {
+    fn authorized_clients_file(seed: u8, comment: &str) -> NamedTempFile {
         let mut file = NamedTempFile::new().unwrap();
         writeln!(file, "# tunnel-rs clients").unwrap();
         writeln!(file).unwrap();
-        writeln!(file, "{}", authorized_key(seed, comment)).unwrap();
+        writeln!(file, "{}", authorized_client(seed, comment)).unwrap();
         file
     }
 
-    fn authorized_key(seed: u8, comment: &str) -> AuthorizedKey {
-        AuthorizedKey::new(private_key(seed).public_key().fingerprint(), comment).unwrap()
+    fn authorized_client(seed: u8, comment: &str) -> AuthorizedClient {
+        AuthorizedClient::new(private_key(seed).public_key().id(), comment).unwrap()
     }
 
-    fn load_authorized_keys(file: &NamedTempFile) -> AuthorizedKeys {
-        flexaccess_keys::load_authorized_keys(file.path())
+    fn load_authorized_clients(file: &NamedTempFile) -> AuthorizedClients {
+        flexaccess_keys::load_authorized_clients(file.path())
             .unwrap()
             .into()
     }
@@ -179,7 +181,8 @@ mod tests {
         let client_key: ClientKey = flexaccess_keys::load_private_key(private_key_file(42).path())
             .unwrap()
             .into();
-        let authorized_keys = load_authorized_keys(&authorized_keys_file(42, "alice laptop"));
+        let authorized_clients =
+            load_authorized_clients(&authorized_clients_file(42, "alice laptop"));
         let (dialed, accepted) = connect(&client, &server).await;
 
         let server_proof = sign_server_proof(&server_key, &accepted).unwrap();
@@ -192,7 +195,7 @@ mod tests {
 
         let client_proof = sign_client_proof(&client_key, &dialed).unwrap();
         assert_eq!(
-            authorized_keys
+            authorized_clients
                 .verify_client(&accepted, &client_key.public_str(), &client_proof)
                 .unwrap(),
             Some("alice laptop")
@@ -203,15 +206,15 @@ mod tests {
     }
 
     /// A server proving a key other than the pinned one, a proof made for
-    /// another connection, and a client key not in the authorized keys all
-    /// fail.
+    /// another connection, and a client key not among the authorized clients
+    /// all fail.
     #[tokio::test]
-    async fn rejects_wrong_pin_other_session_and_unauthorized_key() {
+    async fn rejects_wrong_pin_other_session_and_unauthorized_client() {
         let client = endpoint().await;
         let server = endpoint().await;
         let server_key = ServerKey::from(private_key(1));
         let impostor = ServerKey::from(private_key(2));
-        let authorized_keys = load_authorized_keys(&authorized_keys_file(42, "alice"));
+        let authorized_clients = load_authorized_clients(&authorized_clients_file(42, "alice"));
         let (dialed, accepted) = connect(&client, &server).await;
 
         let impostor_proof = sign_server_proof(&impostor, &accepted).unwrap();
@@ -225,7 +228,7 @@ mod tests {
         let unauthorized = ClientKey::from(private_key(99));
         let proof = sign_client_proof(&unauthorized, &dialed).unwrap();
         assert!(
-            authorized_keys
+            authorized_clients
                 .verify_client(&accepted, &unauthorized.public_str(), &proof)
                 .unwrap()
                 .is_none()
@@ -235,7 +238,7 @@ mod tests {
         let proof = sign_client_proof(&alice, &dialed).unwrap();
         let (_, other_accepted) = connect(&client, &server).await;
         assert!(
-            authorized_keys
+            authorized_clients
                 .verify_client(&other_accepted, &alice.public_str(), &proof)
                 .unwrap()
                 .is_none()
@@ -249,27 +252,27 @@ mod tests {
     fn inline_key_file_and_entries_use_the_shared_parser() {
         let key = private_key(42);
         let key_file = key.to_key_file(UNIX_EPOCH);
-        let entry = authorized_key(42, "alice laptop").to_string();
+        let entry = authorized_client(42, "alice laptop").to_string();
         let client_key: ClientKey =
             flexaccess_keys::parse_private_key(&key_file, "[iroh].private_key")
                 .unwrap()
                 .into();
-        let authorized_keys: AuthorizedKeys =
-            flexaccess_keys::parse_authorized_key_entries(&[entry], "[iroh].authorized_keys")
+        let authorized_clients: AuthorizedClients =
+            flexaccess_keys::parse_authorized_client_entries(&[entry], "[iroh].authorized_clients")
                 .unwrap()
                 .into();
 
-        assert_eq!(authorized_keys.len(), 1);
+        assert_eq!(authorized_clients.len(), 1);
         assert_eq!(client_key.public_key(), key.public_key());
         assert_eq!(
-            authorized_keys.0.comment(&key.public_key()),
+            authorized_clients.0.comment(&key.public_key()),
             Some("alice laptop")
         );
     }
 
     #[test]
-    fn empty_authorized_keys_file_is_reported_to_the_call_site() {
+    fn empty_authorized_clients_file_is_reported_to_the_call_site() {
         let file = NamedTempFile::new().unwrap();
-        assert!(load_authorized_keys(&file).is_empty());
+        assert!(load_authorized_clients(&file).is_empty());
     }
 }

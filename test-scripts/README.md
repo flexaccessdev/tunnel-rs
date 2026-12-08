@@ -23,7 +23,7 @@ serialize the runtime configurations, and pipes each configuration directly to
 `--config-stdin`. Clients pin the server's key by the fingerprint the server
 logs at startup, which must match the one `flexaccess-keys show-auth-key
 --fingerprint` prints for the key file. It checks the server key file headers and `0600`
-permissions and the `mldsa87-sha384:` authorized-keys entry format, verifies that an unlisted
+permissions and the `mldsa87-sha384:` public key ID format, verifies that an unlisted
 client key is rejected with the authentication exit code, and that a client
 pinning another server key refuses the server with the same exit code without
 opening its listener. That such a client sends the server nothing first is a

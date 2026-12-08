@@ -11,11 +11,11 @@ files. This page covers only what is specific to containers, and the manifests i
 > [!WARNING]
 > **Pin the image tag.** No backward compatibility is provided before 1.0 (see
 > the [project README](../README.md)), so a moving tag like `:latest` — or even
-> the minor tag `:0.8` — can break a working deployment on the next release.
+> the minor tag `:0.9` — can break a working deployment on the next release.
 > Every example here, including the manifests, uses one immutable reference:
 >
 > ```
-> ghcr.io/flexaccessdev/tunnel-rs:v0.8.1
+> ghcr.io/flexaccessdev/tunnel-rs:v0.9.0
 > ```
 >
 > Change it in one place per deployment and keep client and server on the same
@@ -59,7 +59,7 @@ publishes a port to the host:
 cd container-deploy/docker
 
 # 1. Generate the server key
-docker run --rm ghcr.io/flexaccessdev/tunnel-rs:v0.8.1 \
+docker run --rm ghcr.io/flexaccessdev/tunnel-rs:v0.9.0 \
   generate-server-key > server.key
 
 # 2. Generate the server's auth key and a client auth key on the host with
@@ -67,8 +67,8 @@ docker run --rm ghcr.io/flexaccessdev/tunnel-rs:v0.8.1 \
 #    (curl -sSL https://flexaccessdev.github.io/flexaccess-keys/install.sh | bash)
 flexaccess-keys generate-auth-key --output server_auth.key
 flexaccess-keys generate-auth-key --output client.key
-entry=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
-  printf '%s remote client\n' "$entry" > authorized_keys
+id=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
+  printf '%s remote client\n' "$id" > authorized_clients
 # Copy client.key securely to the client machine.
 
 # 3. Start services
@@ -127,15 +127,15 @@ tunnel-rs generate-server-key --output server.key
 #    flexaccess-keys CLI
 flexaccess-keys generate-auth-key --output server_auth.key
 flexaccess-keys generate-auth-key --output client.key
-entry=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
-  printf '%s remote client\n' "$entry" > authorized_keys
+id=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
+  printf '%s remote client\n' "$id" > authorized_clients
 # Copy client.key securely to the client machine.
 
 # 3. Create the secret the deployment mounts
 kubectl create secret generic tunnel-server-secrets \
   --from-file=server.key=./server.key \
   --from-file=server_auth.key=./server_auth.key \
-  --from-file=authorized_keys=./authorized_keys
+  --from-file=authorized_clients=./authorized_clients
 
 # 4. Deploy
 kubectl apply -f kubernetes/tunnel-deployment.yaml

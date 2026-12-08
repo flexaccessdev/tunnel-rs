@@ -35,8 +35,8 @@ pub struct MultiSourceServerConfig {
     /// ML-DSA-87 key the server proves to every client, which pins its
     /// fingerprint. **Sensitive field - Debug shows only the fingerprint.**
     pub auth_key: crate::auth::ServerKey,
-    /// ML-DSA-87 public keys authorized to authenticate clients.
-    pub authorized_keys: crate::auth::AuthorizedKeys,
+    /// The clients admitted, each named by its ML-DSA-87 key's public key ID.
+    pub authorized_clients: crate::auth::AuthorizedClients,
     /// Transport layer tuning (congestion control, buffer sizes).
     pub transport: TransportTuning,
 }
@@ -53,7 +53,7 @@ impl std::fmt::Debug for MultiSourceServerConfig {
             .field("relay_config", &self.relay_config)
             .field("relay_only", &self.relay_only)
             .field("auth_key", &self.auth_key)
-            .field("authorized_keys", &self.authorized_keys)
+            .field("authorized_clients", &self.authorized_clients)
             .field("transport", &self.transport)
             .finish()
     }
@@ -98,7 +98,7 @@ impl std::fmt::Debug for MultiSourceClientConfig {
 }
 
 use crate::auth::{
-    AuthorizedKeys, ClientKey, Fingerprint, ServerKey, sign_client_proof, sign_server_proof,
+    AuthorizedClients, ClientKey, Fingerprint, ServerKey, sign_client_proof, sign_server_proof,
     verify_server_proof,
 };
 
@@ -168,10 +168,8 @@ pub async fn run_multi_source_server(config: MultiSourceServerConfig) -> Result<
         );
     }
 
-    if config.authorized_keys.is_empty() {
-        anyhow::bail!(
-            "At least one ML-DSA-87 public key must be configured in the authorized-keys file."
-        );
+    if config.authorized_clients.is_empty() {
+        anyhow::bail!("At least one client must be listed among the server's authorized clients.");
     }
 
     validate_relay_only(relay_only, &config.relay_config)?;
@@ -197,7 +195,7 @@ pub async fn run_multi_source_server(config: MultiSourceServerConfig) -> Result<
     log::info!("Allowed UDP networks: {:?}", config.allowed_udp);
     log::info!("Max concurrent sessions: {}", max_sessions);
     log::info!("Server auth key fingerprint: {}", server_fingerprint);
-    log::info!("Authorized client keys: {}", config.authorized_keys.len());
+    log::info!("Authorized clients: {}", config.authorized_clients.len());
 
     let serve = ServeContext {
         allowed_tcp: config.allowed_tcp,
@@ -205,7 +203,7 @@ pub async fn run_multi_source_server(config: MultiSourceServerConfig) -> Result<
         // Session management with semaphore for concurrency limit
         session_semaphore: Arc::new(tokio::sync::Semaphore::new(max_sessions)),
         auth_key: Arc::new(config.auth_key),
-        authorized_keys: Arc::new(config.authorized_keys),
+        authorized_clients: Arc::new(config.authorized_clients),
     };
 
     log::info!("\nOn the client side, run:");
@@ -248,7 +246,7 @@ struct ServeContext {
     allowed_udp: Vec<String>,
     session_semaphore: Arc<tokio::sync::Semaphore>,
     auth_key: Arc<ServerKey>,
-    authorized_keys: Arc<AuthorizedKeys>,
+    authorized_clients: Arc<AuthorizedClients>,
 }
 
 /// Accept connections on `endpoint` until it closes, spawning a handler task
@@ -284,7 +282,7 @@ async fn accept_loop(
         let allowed_udp = serve.allowed_udp.clone();
         let semaphore = serve.session_semaphore.clone();
         let auth_key = Arc::clone(&serve.auth_key);
-        let authorized_keys = Arc::clone(&serve.authorized_keys);
+        let authorized_clients = Arc::clone(&serve.authorized_clients);
 
         connection_tasks.spawn(async move {
             if let Err(e) = handle_multi_source_connection(
@@ -293,7 +291,7 @@ async fn accept_loop(
                 allowed_udp,
                 semaphore,
                 &auth_key,
-                &authorized_keys,
+                &authorized_clients,
             )
             .await
             {
@@ -312,7 +310,7 @@ async fn handle_multi_source_connection(
     allowed_udp: Vec<String>,
     semaphore: Arc<tokio::sync::Semaphore>,
     auth_key: &ServerKey,
-    authorized_keys: &AuthorizedKeys,
+    authorized_clients: &AuthorizedClients,
 ) -> Result<()> {
     let remote_id = conn.remote_id();
 
@@ -341,18 +339,21 @@ async fn handle_multi_source_connection(
             .context("Failed to read auth request")?;
         let request = decode_auth_request(&request_bytes).context("Invalid auth request")?;
 
-        let authorized_comment =
-            match authorized_keys.verify_client(&conn, &request.public_key, &request.signature) {
-                Ok(result) => result,
-                Err(error) => {
-                    log::warn!(
-                        "Malformed authentication proof from {}: {}",
-                        remote_id,
-                        error
-                    );
-                    None
-                }
-            };
+        let authorized_comment = match authorized_clients.verify_client(
+            &conn,
+            &request.public_key,
+            &request.signature,
+        ) {
+            Ok(result) => result,
+            Err(error) => {
+                log::warn!(
+                    "Malformed authentication proof from {}: {}",
+                    remote_id,
+                    error
+                );
+                None
+            }
+        };
         let Some(authorized_comment) = authorized_comment else {
             log::warn!("Invalid public-key authentication proof from {}", remote_id);
             let response = AuthResponse::rejected("Invalid authentication proof");

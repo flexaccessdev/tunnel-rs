@@ -362,7 +362,7 @@ graph TB
         D[request_source / target<br/>client only]
         E[allowed_sources / max_sessions<br/>server only]
         F[secret_file / secret*<br/>server only]
-        G[authorized_keys_file / authorized_keys*<br/>auth_key_file / auth_key*<br/>server only]
+        G[authorized_clients_file / authorized_clients*<br/>auth_key_file / auth_key*<br/>server only]
         H[private_key_file / private_key*<br/>client only]
         I[relay_urls]
         J[transport<br/>cc + window sizes + ACK threshold]
@@ -392,24 +392,24 @@ tunnel-rs authenticates both sides with ML-DSA-87 keys separate from the iroh tr
 | Credential | Env Vars / CLI Flags | Config Key | Expected Usage |
 |------------|-----------|-------------|----------------|
 | **Server Auth Key** | Server: `TUNNEL_RS_AUTH_KEY_FILE` or `--auth-key-file`<br>Client: `--server-fingerprint` | Server: `[iroh].auth_key_file`<br>Client: `[iroh].server_fingerprint` | The server signs each connection's TLS session; the client checks it against the pinned `SHA384:` fingerprint before sending anything. |
-| **Client Auth Key** | Server: `TUNNEL_RS_AUTHORIZED_KEYS_FILE` or `--authorized-keys-file`<br>Client: `TUNNEL_RS_PRIVATE_KEY_FILE` or `--private-key-file` | Server: `[iroh].authorized_keys_file`<br>Client: `[iroh].private_key_file` | The client signs the connection's TLS session once the server's proof checked out. The key is not used as the iroh transport identity. |
+| **Client Auth Key** | Server: `TUNNEL_RS_AUTHORIZED_CLIENTS_FILE` or `--authorized-clients-file`<br>Client: `TUNNEL_RS_PRIVATE_KEY_FILE` or `--private-key-file` | Server: `[iroh].authorized_clients_file`<br>Client: `[iroh].private_key_file` | The client signs the connection's TLS session once the server's proof checked out. The key is not used as the iroh transport identity. |
 
 Example usage with files (recommended):
 
 ```bash
 # Alice — generate a compact private key with the flexaccess-keys CLI,
-# then print its authorized-keys entry (mldsa87-sha384:...)
+# then print its public key ID (mldsa87-sha384:...)
 flexaccess-keys generate-auth-key --output alice.key
-flexaccess-keys show-auth-key --private-key-file alice.key > alice.entry
+flexaccess-keys show-auth-key --private-key-file alice.key > alice.id
 
 # Server — its own auth key, and the fingerprint clients pin
 flexaccess-keys generate-auth-key --output server_auth.key
 flexaccess-keys show-auth-key --private-key-file server_auth.key --fingerprint
 
-# Server — authorize Alice's entry
-cat alice.entry >> authorized_keys
+# Server — authorize Alice by adding her public key ID
+cat alice.id >> authorized_clients
 tunnel-rs server --auth-key-file ./server_auth.key \
-  --authorized-keys-file ./authorized_keys ...
+  --authorized-clients-file ./authorized_clients ...
 
 # Alice's client
 tunnel-rs client --server-fingerprint SHA384:... --private-key-file ./alice.key ...
@@ -421,7 +421,7 @@ Example config usage:
 # server.toml — using _file variants
 [iroh]
 auth_key_file = "/etc/tunnel-rs/server_auth.key"
-authorized_keys_file = "/etc/tunnel-rs/authorized_keys"
+authorized_clients_file = "/etc/tunnel-rs/authorized_clients"
 
 # client.toml — using _file variants
 [iroh]
@@ -430,7 +430,7 @@ private_key_file = "~/.config/tunnel-rs/client.key"
 ```
 
 A JSON stdin config may instead carry the keys themselves — `auth_key` and
-`authorized_keys` (an array of authorized-keys lines) on the server and
+`authorized_clients` (an array of authorized-clients entries) on the server and
 `private_key` on the client (each key the bare token or a whole key file). Those inline forms are rejected in
 TOML, where they would outlive the process in VCS and backups.
 
@@ -532,7 +532,7 @@ graph TB
         D --> S{Server proves<br/>pinned ML-DSA-87 key?}
         S -->|No| H2[Client closes]
         S -->|Yes| E[Client proves<br/>ML-DSA-87 key]
-        E --> F{Authorized key,<br/>valid proof?}
+        E --> F{Authorized client,<br/>valid proof?}
         F -->|Yes| G[Authenticated]
         F -->|No| H[Rejected]
     end
@@ -553,10 +553,10 @@ under tunnel-rs's domain-separation context (`tunnel-rs-auth-v1`) — the server
 first, the client only after the server's proof checked out. Both keys are
 separate from the iroh transport identities.
 
-1. **Shared layers**: [`flexaccess-keys`](https://github.com/flexaccessdev/flexaccess-keys) owns the app-independent `mldsa87-sec:` / `mldsa87-pub:` format, the public key's SHA-384 as a `mldsa87-sha384:` authorized-keys entry or a `SHA384:` server fingerprint, secure key-file output, authorized-keys parsing, and the key-management CLI (`flexaccess-keys generate-auth-key` / `show-auth-key`). [`flexaccess-iroh`](https://github.com/flexaccessdev/flexaccess-iroh)'s `auth` module owns the session-bound transcript and its ML-KEM-1024 session check. tunnel-rs has no key-management commands of its own; `auth.rs` holds only its context and the authorization decision.
-2. **Configuration**: the server's `auth_key_file` holds its own key and `authorized_keys_file` the client entries; the client's `server_fingerprint` pins the server's key and `private_key_file` holds its own key.
+1. **Shared layers**: [`flexaccess-keys`](https://github.com/flexaccessdev/flexaccess-keys) owns the app-independent `mldsa87-sec:` / `mldsa87-pub:` format, the public key's SHA-384 as a `mldsa87-sha384:` public key ID or a `SHA384:` server fingerprint, secure key-file output, authorized-clients parsing, and the key-management CLI (`flexaccess-keys generate-auth-key` / `show-auth-key`). [`flexaccess-iroh`](https://github.com/flexaccessdev/flexaccess-iroh)'s `auth` module owns the session-bound transcript and its ML-KEM-1024 session check. tunnel-rs has no key-management commands of its own; `auth.rs` holds only its context and the authorization decision.
+2. **Configuration**: the server's `auth_key_file` holds its own key and `authorized_clients_file` lists the clients it admits; the client's `server_fingerprint` pins the server's key and `private_key_file` holds its own key.
 3. **Protocol Flow**: The client sends `AuthInit`; the server answers `ServerProof { public_key, signature }`; the client checks it and returns `AuthRequest { public_key, signature }`; the server answers `AuthResponse`. **No source requests are accepted until authentication succeeds.**
-4. **Validation**: the client checks that the server's key matches the pinned fingerprint and that its signature verifies on this session; the server checks that the client's full public key hashes to an `mldsa87-sha384:` entry in its authorized keys and that its signature verifies on this session, within the 10-second auth timeout. Either side refuses a proof on a session that is not ML-KEM-1024.
+4. **Validation**: the client checks that the server's key matches the pinned fingerprint and that its signature verifies on this session; the server checks that the client's full public key hashes to an `mldsa87-sha384:` public key ID among its authorized clients and that its signature verifies on this session, within the 10-second auth timeout. Either side refuses a proof on a session that is not ML-KEM-1024.
 5. **Rejection**: A server that cannot prove the pinned key makes the client close the connection (error code 3) and exit with the authentication status, having sent nothing but the init. Unknown keys, malformed proofs, and invalid signatures make the server close the connection with an authentication error.
 
 This validation prevents unauthorized clients from holding open connections or attempting source requests, and keeps clients from revealing their key or any data to a server they did not pin.
@@ -580,9 +580,9 @@ sequenceDiagram
     end
     C->>A: Sign session binding with client key
     C->>S: AuthRequest {version, public_key, signature}
-    S->>A: Check authorized key and verify session signature
+    S->>A: Check authorized clients and verify session signature
     alt Proof is valid
-        A-->>S: Authorized-key comment
+        A-->>S: Authorized-client comment
         S->>C: AuthResponse {accepted: true}
         Note over S,C: Connection authenticated
     else Proof is invalid
@@ -611,8 +611,8 @@ sequenceDiagram
 - Neither proof rests on iroh's Ed25519 endpoint ids, and both run over ML-KEM-1024 sessions only, so authentication holds against an attacker able to break Ed25519 or X25519.
 - A client sends its key, its proof, or any data only to a server that proved the pinned key; an impostor still sees the client's ephemeral iroh endpoint id from the TLS handshake.
 - The pin is worth what its source is worth: hand `server_fingerprint` to clients out of band, never from the connection being checked.
-- Removing an entry from `authorized_keys` revokes that client after the server is restarted. Replacing the server auth key requires every client's `server_fingerprint` to be updated.
-- Private-key files are created with `0600` permissions on Unix and carry the key's `mldsa87-sha384:` authorized-keys entry and `SHA384:` server fingerprint on lines of their own for administration. Server secret key files carry the same headers, naming their EndpointId; comment lines are skipped when a key is loaded, so a whole key file is also accepted as an inline `secret`.
+- Removing a client's entry from the authorized-clients file revokes that client after the server is restarted. Replacing the server auth key requires every client's `server_fingerprint` to be updated.
+- Private-key files are created with `0600` permissions on Unix and carry the key's `mldsa87-sha384:` public key ID and `SHA384:` server fingerprint on lines of their own for administration. Server secret key files carry the same headers, naming their EndpointId; comment lines are skipped when a key is loaded, so a whole key file is also accepted as an inline `secret`.
 - The fixed `mf/4` ALPN is not a secret and is unchanged by the authentication mechanism.
 
 ### Threat Model
