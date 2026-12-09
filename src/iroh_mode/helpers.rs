@@ -16,7 +16,7 @@ use tokio::sync::Mutex;
 
 use crate::buffer::uninitialized_vec;
 use crate::net::{
-    STREAM_OPEN_BASE_DELAY_MS, STREAM_OPEN_MAX_ATTEMPTS, order_udp_addresses, retry_with_backoff,
+    STREAM_OPEN_BASE_DELAY_MS, STREAM_OPEN_MAX_ATTEMPTS, interleave_addresses, retry_with_backoff,
     tune_tcp_stream,
 };
 
@@ -237,7 +237,7 @@ pub(super) async fn forward_stream_to_udp_server(
     }
 
     // Order addresses for connection attempts
-    let ordered_addrs = order_udp_addresses(&target_addrs);
+    let ordered_addrs = interleave_addresses(&target_addrs);
 
     let udp_clone = udp_socket.clone();
     let response_task = tokio::spawn(async move {
