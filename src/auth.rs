@@ -111,7 +111,6 @@ pub fn report_public_half(line: &str) {
 #[cfg(test)]
 mod tests {
     use std::io::Write;
-    use std::time::UNIX_EPOCH;
 
     use flexaccess_keys::{AuthorizedClient, PrivateKey};
     use iroh::RelayMode;
@@ -126,9 +125,14 @@ mod tests {
         PrivateKey::from_seed(&[seed; flexaccess_keys::SEED_LENGTH]).unwrap()
     }
 
+    /// A key file: the key's public key ID on a line above its private token.
+    fn key_file(key: &PrivateKey) -> String {
+        format!("{}\n{}\n", key.public_key().id(), key.to_token())
+    }
+
     fn private_key_file(seed: u8) -> NamedTempFile {
         let mut file = NamedTempFile::new().unwrap();
-        let content = private_key(seed).to_key_file(UNIX_EPOCH);
+        let content = key_file(&private_key(seed));
         file.write_all(content.as_bytes()).unwrap();
         file
     }
@@ -251,7 +255,7 @@ mod tests {
     #[test]
     fn inline_key_file_and_entries_use_the_shared_parser() {
         let key = private_key(42);
-        let key_file = key.to_key_file(UNIX_EPOCH);
+        let key_file = key_file(&key);
         let entry = authorized_client(42, "alice laptop").to_string();
         let client_key: ClientKey =
             flexaccess_keys::parse_private_key(&key_file, "[iroh].private_key")
