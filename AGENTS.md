@@ -1,6 +1,6 @@
-no backward compatibility or any legacy code paths.
-run cargo clippy and cargo test -q after making changes; a `cargo fmt` reformat alone runs neither.
-rust is kept as `cargo fmt` formats it under `rustfmt.toml`, and CI checks it.
+- strict no backward compatibility or any legacy code paths.
+- run cargo clippy and cargo test -q after making changes; a `cargo fmt` reformat alone runs neither.
+- rust is kept as `cargo fmt` formats it under `rustfmt.toml`, and CI checks it.
 
 # Design notes
 ML-DSA-87 authentication key management (key format, fingerprints, key files,
