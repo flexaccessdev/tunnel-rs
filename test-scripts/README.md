@@ -21,8 +21,8 @@ The script generates the server identity and the ML-DSA-87 authentication
 keys (the server's own and the clients'), uses Python's `json` module to
 serialize the runtime configurations, and pipes each configuration directly to
 `--config-stdin`. Clients pin the server's key by the fingerprint the server
-logs at startup, which must match the one `flexaccess-keys show-auth-key
---fingerprint` prints for the key file. It checks the server key file headers and `0600`
+logs at startup, which must match the one `flexaccess-keys show-server-key`
+prints for the key file. It checks the server key file headers and `0600`
 permissions and the `mldsa87-id:` public key ID format, verifies that an unlisted
 client key is rejected with the authentication exit code, and that a client
 pinning another server key refuses the server with the same exit code without
