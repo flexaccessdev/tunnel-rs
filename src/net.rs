@@ -267,17 +267,6 @@ pub fn tune_tcp_stream(stream: &TcpStream) {
 }
 
 // ============================================================================
-// UDP address ordering
-// ============================================================================
-
-/// Order UDP target addresses for connection attempts (Happy Eyeballs style).
-/// This is an alias for [`interleave_addresses`] for API compatibility.
-#[inline]
-pub fn order_udp_addresses(addrs: &[SocketAddr]) -> Vec<SocketAddr> {
-    interleave_addresses(addrs)
-}
-
-// ============================================================================
 // URL Parsing Helpers
 // ============================================================================
 
@@ -700,18 +689,5 @@ mod tests {
         let result = extract_host_from_source("tcp://192.168.1.1:22");
         assert_eq!(result.as_deref(), Some("192.168.1.1"));
         result.unwrap().parse::<IpAddr>().unwrap();
-    }
-
-    #[test]
-    fn test_order_udp_addresses_is_alias() {
-        // Verify order_udp_addresses returns same result as interleave_addresses
-        let addrs = vec![
-            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)), 8080),
-            SocketAddr::new(
-                IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
-                8080,
-            ),
-        ];
-        assert_eq!(order_udp_addresses(&addrs), interleave_addresses(&addrs));
     }
 }

@@ -82,7 +82,6 @@ pub struct IrohConfig {
     pub private_key: Option<String>,
     /// Source URL to request from server (client only).
     /// Format: tcp://host:port or udp://host:port
-    #[serde(alias = "source")]
     pub request_source: Option<String>,
     /// Local address to listen on (client only).
     /// Format: host:port
@@ -171,7 +170,6 @@ pub enum CongestionController {
     Bbr,
     /// NewReno - Classic TCP-like congestion control.
     /// Most conservative, good for compatibility.
-    #[serde(alias = "new_reno")]
     NewReno,
 }
 
