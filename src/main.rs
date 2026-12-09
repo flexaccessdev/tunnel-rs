@@ -98,7 +98,7 @@ enum Command {
         relay_only: bool,
 
         /// Path to the authorized-clients file: an SSH-like list of the
-        /// `mldsa87-sha384:` public key IDs of the clients this server admits.
+        /// `mldsa87-id:` public key IDs of the clients this server admits.
         #[arg(long, value_name = "FILE")]
         authorized_clients_file: Option<PathBuf>,
 
