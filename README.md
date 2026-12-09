@@ -165,8 +165,8 @@ Prebuilt binaries and `cargo install` alternatives are in its
 # 1. On the client machine - generate the private key and print its
 #    public key ID (mldsa87-id:...). Send only client.id to the server
 #    admin.
-flexaccess-keys generate-auth-key --output client.key &&
-  flexaccess-keys show-auth-key --private-key-file client.key > client.id
+flexaccess-keys generate-client-key --output client.key &&
+  flexaccess-keys show-client-key --private-key-file client.key > client.id
 
 # 2. On the server machine - authorize that client by adding its public key
 #    ID to the authorized-clients file. A comment naming the client (such as
@@ -179,8 +179,8 @@ tunnel-rs generate-server-key --output ./server.key
 
 # 4. On the server machine - generate the server's auth key and print the
 #    fingerprint clients pin
-flexaccess-keys generate-auth-key --output ./server_auth.key
-flexaccess-keys show-auth-key --private-key-file ./server_auth.key --fingerprint
+flexaccess-keys generate-server-key --output ./server_auth.key
+flexaccess-keys show-server-key --private-key-file ./server_auth.key
 # Output: SHA384:<64 base64url characters>
 ```
 
@@ -266,8 +266,8 @@ the binary from the
 ```bash
 # On the client: write a compact private key, then print its public key ID
 mkdir -p ~/.config/tunnel-rs
-flexaccess-keys generate-auth-key --output ~/.config/tunnel-rs/client.key
-flexaccess-keys show-auth-key \
+flexaccess-keys generate-client-key --output ~/.config/tunnel-rs/client.key
+flexaccess-keys show-client-key \
   --private-key-file ~/.config/tunnel-rs/client.key
 # stdout: mldsa87-id:<70 base64url characters>
 ```
@@ -296,7 +296,7 @@ See the shared repository's
 [key-format specification](https://github.com/flexaccessdev/flexaccess-keys/blob/main/docs/key-format.md)
 for the canonical encoding and authorized-clients grammar. To reprint the
 public key ID of a key you already have, use
-`flexaccess-keys show-auth-key`.
+`flexaccess-keys show-client-key`.
 
 Add the client's `mldsa87-id:` public key ID to the server's
 authorized-clients file. It names the client's key by the SHA-384 of its public
@@ -342,8 +342,8 @@ the server's authentication does not rest on iroh's Ed25519 EndpointId. It is
 the same key format as the client's, generated with the same CLI:
 
 ```bash
-flexaccess-keys generate-auth-key --output ./server_auth.key
-flexaccess-keys show-auth-key --private-key-file ./server_auth.key --fingerprint
+flexaccess-keys generate-server-key --output ./server_auth.key
+flexaccess-keys show-server-key --private-key-file ./server_auth.key
 # stdout: SHA384:<64 base64url characters>
 ```
 
@@ -648,7 +648,8 @@ The connection-level receive window uses iroh's default. If `send_window` is omi
 
 Authentication keys, the clients' and the server's, are managed by the standalone
 [`flexaccess-keys`](https://github.com/flexaccessdev/flexaccess-keys) CLI,
-which provides `generate-auth-key` and `show-auth-key`: age-style key files on
+which provides `generate-client-key`, `generate-server-key`, `show-client-key`
+and `show-server-key`: age-style key files on
 stdout, `--output` files with mode `0600` that are not overwritten without
 `--force`, `--json` automation modes, and stderr reserved for errors. Install it with the one-line installer
 (`curl -sSL https://flexaccessdev.github.io/flexaccess-keys/install.sh | bash`)
@@ -661,13 +662,13 @@ are the reference for the commands and the format:
 ```bash
 # Authorize a new client key, with a comment naming the client; each step runs
 # only if the one before succeeded
-flexaccess-keys generate-auth-key --output client.key &&
-  id=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
+flexaccess-keys generate-client-key --output client.key &&
+  id=$(flexaccess-keys show-client-key --private-key-file client.key) &&
   printf '\n%s alice laptop\n' "$id" >> authorized_clients
 
 # The server's key and the fingerprint its clients pin
-flexaccess-keys generate-auth-key --output server_auth.key
-flexaccess-keys show-auth-key --private-key-file server_auth.key --fingerprint
+flexaccess-keys generate-server-key --output server_auth.key
+flexaccess-keys show-server-key --private-key-file server_auth.key
 ```
 
 tunnel-rs links against the same crate for parsing and verification. The

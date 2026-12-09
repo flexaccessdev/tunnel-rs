@@ -65,9 +65,9 @@ docker run --rm ghcr.io/flexaccessdev/tunnel-rs:v0.10.1 \
 # 2. Generate the server's auth key and a client auth key on the host with
 #    the flexaccess-keys CLI
 #    (curl -sSL https://flexaccessdev.github.io/flexaccess-keys/install.sh | bash)
-flexaccess-keys generate-auth-key --output server_auth.key
-flexaccess-keys generate-auth-key --output client.key
-id=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
+flexaccess-keys generate-server-key --output server_auth.key
+flexaccess-keys generate-client-key --output client.key
+id=$(flexaccess-keys show-client-key --private-key-file client.key) &&
   printf '%s remote client\n' "$id" > authorized_clients
 # Copy client.key securely to the client machine.
 
@@ -125,9 +125,9 @@ tunnel-rs generate-server-key --output server.key
 
 # 2. Generate the server's auth key and a client auth key with the
 #    flexaccess-keys CLI
-flexaccess-keys generate-auth-key --output server_auth.key
-flexaccess-keys generate-auth-key --output client.key
-id=$(flexaccess-keys show-auth-key --private-key-file client.key) &&
+flexaccess-keys generate-server-key --output server_auth.key
+flexaccess-keys generate-client-key --output client.key
+id=$(flexaccess-keys show-client-key --private-key-file client.key) &&
   printf '%s remote client\n' "$id" > authorized_clients
 # Copy client.key securely to the client machine.
 
