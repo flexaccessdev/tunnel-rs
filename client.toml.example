@@ -21,16 +21,16 @@ server_node_id = "2xnbkpbc7izsilvewd7c62w7wnwziacmpfwvhcrya5nt76dqkpga"
 # anything; otherwise the client exits with code 3. Get it from the server
 # operator through a channel you already trust: the server logs it at startup
 # ("Server auth key fingerprint:"), and
-#   flexaccess-keys show-auth-key --private-key-file server_auth.key --fingerprint
+#   flexaccess-keys show-server-key --private-key-file server_auth.key
 # prints it from the key file.
 server_fingerprint = "SHA384:<64 base64url characters>"
 
 # ML-DSA-87 private key used only for post-connect authentication.
 # Generate it with the flexaccess-keys CLI:
-#   flexaccess-keys generate-auth-key --output ~/.config/tunnel-rs/client.key
+#   flexaccess-keys generate-client-key --output ~/.config/tunnel-rs/client.key
 # Print its public key ID (mldsa87-id:...) and give it to the
 # server administrator; the same command reprints it whenever needed:
-#   flexaccess-keys show-auth-key --private-key-file ~/.config/tunnel-rs/client.key
+#   flexaccess-keys show-client-key --private-key-file ~/.config/tunnel-rs/client.key
 #
 # The key file names its key type and creation stamp, then the key's
 # public key ID and server fingerprint, each on its own line, and

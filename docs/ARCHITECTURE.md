@@ -399,12 +399,12 @@ Example usage with files (recommended):
 ```bash
 # Alice — generate a compact private key with the flexaccess-keys CLI,
 # then print its public key ID (mldsa87-id:...)
-flexaccess-keys generate-auth-key --output alice.key
-flexaccess-keys show-auth-key --private-key-file alice.key > alice.id
+flexaccess-keys generate-client-key --output alice.key
+flexaccess-keys show-client-key --private-key-file alice.key > alice.id
 
 # Server — its own auth key, and the fingerprint clients pin
-flexaccess-keys generate-auth-key --output server_auth.key
-flexaccess-keys show-auth-key --private-key-file server_auth.key --fingerprint
+flexaccess-keys generate-server-key --output server_auth.key
+flexaccess-keys show-server-key --private-key-file server_auth.key
 
 # Server — authorize Alice by adding her public key ID
 cat alice.id >> authorized_clients
@@ -553,7 +553,7 @@ under tunnel-rs's domain-separation context (`tunnel-rs-auth-v1`) — the server
 first, the client only after the server's proof checked out. Both keys are
 separate from the iroh transport identities.
 
-1. **Shared layers**: [`flexaccess-keys`](https://github.com/flexaccessdev/flexaccess-keys) owns the app-independent `mldsa87-sec:` / `mldsa87-pub:` format, the public key's SHA-384 as a checksummed `mldsa87-id:` public key ID or a `SHA384:` server fingerprint, secure key-file output, authorized-clients parsing, and the key-management CLI (`flexaccess-keys generate-auth-key` / `show-auth-key`). [`flexaccess-iroh`](https://github.com/flexaccessdev/flexaccess-iroh)'s `auth` module owns the session-bound transcript and its ML-KEM-1024 session check. tunnel-rs has no key-management commands of its own; `auth.rs` holds only its context and the authorization decision.
+1. **Shared layers**: [`flexaccess-keys`](https://github.com/flexaccessdev/flexaccess-keys) owns the app-independent `mldsa87-sec:` / `mldsa87-pub:` format, the public key's SHA-384 as a checksummed `mldsa87-id:` public key ID or a `SHA384:` server fingerprint, secure key-file output, authorized-clients parsing, and the key-management CLI (`flexaccess-keys generate-client-key` / `generate-server-key` / `show-client-key` / `show-server-key`). [`flexaccess-iroh`](https://github.com/flexaccessdev/flexaccess-iroh)'s `auth` module owns the session-bound transcript and its ML-KEM-1024 session check. tunnel-rs has no key-management commands of its own; `auth.rs` holds only its context and the authorization decision.
 2. **Configuration**: the server's `auth_key_file` holds its own key and `authorized_clients_file` lists the clients it admits; the client's `server_fingerprint` pins the server's key and `private_key_file` holds its own key.
 3. **Protocol Flow**: The client sends `AuthInit`; the server answers `ServerProof { public_key, signature }`; the client checks it and returns `AuthRequest { public_key, signature }`; the server answers `AuthResponse`. **No source requests are accepted until authentication succeeds.**
 4. **Validation**: the client checks that the server's key matches the pinned fingerprint and that its signature verifies on this session; the server checks that the client's full public key hashes to an `mldsa87-id:` public key ID among its authorized clients and that its signature verifies on this session, within the 10-second auth timeout. Either side refuses a proof on a session that is not ML-KEM-1024.

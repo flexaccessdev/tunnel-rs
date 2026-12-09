@@ -4,7 +4,7 @@
 
 # Design notes
 ML-DSA-87 authentication key management (key format, fingerprints, key files,
-authorized-clients parsing, and the generate-auth-key / show-auth-key CLI) lives
+authorized-clients parsing, and the client and server key CLI) lives
 in https://github.com/flexaccessdev/flexaccess-keys. Do not add key-management
 commands or reimplement the key format here. The session-bound mutual auth
 transcript is flexaccess-iroh's `auth` module; tunnel-rs owns only its

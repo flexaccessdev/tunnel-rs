@@ -72,15 +72,15 @@ max_sessions = 100
 # client sends anything. Clients pin its fingerprint, which the server logs at
 # startup ("Server auth key fingerprint:"). Generate it and print the
 # fingerprint with:
-#   flexaccess-keys generate-auth-key --output server_auth.key
-#   flexaccess-keys show-auth-key --private-key-file server_auth.key --fingerprint
+#   flexaccess-keys generate-server-key --output server_auth.key
+#   flexaccess-keys show-server-key --private-key-file server_auth.key
 # Replacing this key means updating every client's server_fingerprint.
 auth_key_file = "/etc/tunnel-rs/server_auth.key"
 
 # Clients prove possession of an ML-DSA-87 private key once the server's proof
 # checked out. Generate a client key, then print its public key ID:
-#   flexaccess-keys generate-auth-key --output client.key
-#   flexaccess-keys show-auth-key --private-key-file client.key
+#   flexaccess-keys generate-client-key --output client.key
+#   flexaccess-keys show-client-key --private-key-file client.key
 #
 # Add the public key ID to the authorized_clients_file below (NOT to this
 # config file). Blank lines and lines starting with # are ignored.
