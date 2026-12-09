@@ -78,13 +78,13 @@ impl AuthorizedClients {
 /// The server's proof for `conn`, sent with its public key before anything
 /// else on the connection.
 pub fn sign_server_proof(key: &ServerKey, conn: &Connection) -> Result<String> {
-    key.sign_session(AUTH_CONTEXT, conn)
+    Ok(key.sign_session(AUTH_CONTEXT, conn)?)
 }
 
 /// The client's proof for `conn`; send it only once [`verify_server_proof`]
 /// passed.
 pub fn sign_client_proof(key: &ClientKey, conn: &Connection) -> Result<String> {
-    key.sign_session(AUTH_CONTEXT, conn)
+    Ok(key.sign_session(AUTH_CONTEXT, conn)?)
 }
 
 /// Whether the server's `public_key` token is the one `pinned` names and

@@ -6,9 +6,7 @@ use iroh::SecretKey;
 use log::info;
 use serde::Serialize;
 use std::path::Path;
-use std::time::SystemTime;
-
-use flexaccess_iroh::flexaccess_keys::rfc3339_utc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::auth::report_public_half;
 use crate::iroh_mode::endpoint::{load_secret, secret_to_endpoint_id};
@@ -137,10 +135,54 @@ pub fn show_id(secret_file: &Path, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// Format a timestamp as an RFC 3339 UTC instant, to the second.
+fn rfc3339_utc(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(UNIX_EPOCH)
+        .map(|since_epoch| since_epoch.as_secs())
+        .unwrap_or(0);
+    let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
+    let seconds_of_day = seconds % 86_400;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        seconds_of_day / 3600,
+        (seconds_of_day % 3600) / 60,
+        seconds_of_day % 60
+    )
+}
+
+/// The proleptic Gregorian date of a day counted from 1970-01-01.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097) as u64;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = (day_of_year - (153 * month_index + 2) / 5 + 1) as u32;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    } as u32;
+    let year = year_of_era as i64 + era * 400;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::iroh_mode::endpoint::load_secret_from_string;
+
+    #[test]
+    fn formats_utc_instants() {
+        let at = |seconds| rfc3339_utc(UNIX_EPOCH + std::time::Duration::from_secs(seconds));
+        assert_eq!(at(0), "1970-01-01T00:00:00Z");
+        // A leap day, and the last second of a year.
+        assert_eq!(at(1_709_210_096), "2024-02-29T12:34:56Z");
+        assert_eq!(at(1_735_689_599), "2024-12-31T23:59:59Z");
+    }
 
     #[test]
     fn generated_server_key_contains_matching_public_and_private_keys() {
