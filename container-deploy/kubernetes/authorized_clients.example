@@ -3,6 +3,6 @@
 # flexaccess-keys generate-auth-key --output client.key
 # flexaccess-keys show-auth-key --private-key-file client.key
 #
-# Format: mldsa87-sha384:<64 base64url characters: SHA-384 of the public key>[ comment]
+# Format: mldsa87-id:<70 base64url characters: SHA-384 of the public key and a checksum>[ comment]
 # Whitespace separates the public key ID from the comment, which runs to end of line.
-# mldsa87-sha384:<64 base64url characters> alice laptop
+# mldsa87-id:<70 base64url characters> alice laptop

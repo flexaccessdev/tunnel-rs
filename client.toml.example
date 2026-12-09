@@ -28,22 +28,23 @@ server_fingerprint = "SHA384:<64 base64url characters>"
 # ML-DSA-87 private key used only for post-connect authentication.
 # Generate it with the flexaccess-keys CLI:
 #   flexaccess-keys generate-auth-key --output ~/.config/tunnel-rs/client.key
-# Print its public key ID (mldsa87-sha384:...) and give it to the
+# Print its public key ID (mldsa87-id:...) and give it to the
 # server administrator; the same command reprints it whenever needed:
 #   flexaccess-keys show-auth-key --private-key-file ~/.config/tunnel-rs/client.key
 #
 # The key file names its key type and creation stamp, then the key's
 # public key ID and server fingerprint, each on its own line, and
-# finally one short private-key line holding the 32-byte seed (all base64 is
-# unpadded URL-safe; '#' lines are skipped when the key is loaded):
+# finally one short private-key line holding the 32-byte seed and its
+# checksum (all base64 is unpadded URL-safe; '#' lines are skipped when the
+# key is loaded):
 #   # ML-DSA-87 authentication key
 #   # Created: 2026-12-03T19:00:00Z
 #   # ...
-#   mldsa87-sha384:<64 base64url characters>
+#   mldsa87-id:<70 base64url characters>
 #   # ...
 #   SHA384:<64 base64url characters>
 #   # ...
-#   mldsa87-sec:<urlsafe base64 private seed>
+#   mldsa87-sec:<urlsafe base64 private seed and checksum>
 # It is separate from the ephemeral iroh client identity.
 private_key_file = "~/.config/tunnel-rs/client.key"
 

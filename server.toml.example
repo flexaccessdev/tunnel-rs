@@ -84,7 +84,7 @@ auth_key_file = "/etc/tunnel-rs/server_auth.key"
 #
 # Add the public key ID to the authorized_clients_file below (NOT to this
 # config file). Blank lines and lines starting with # are ignored.
-# File format: mldsa87-sha384:<64 base64url characters: SHA-384 of the public key>[ comment]
+# File format: mldsa87-id:<70 base64url characters: SHA-384 of the public key and a checksum>[ comment]
 # Whitespace separates the public key ID from the comment, which runs to end
 # of line and names the client in authentication logs.
 authorized_clients_file = "/etc/tunnel-rs/authorized_clients"

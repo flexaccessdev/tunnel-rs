@@ -26,7 +26,7 @@
 # Environment overrides:
 #   TUNNEL_RS_BIN   path to the tunnel-rs binary (default: cargo-built debug binary)
 #   FLEXACCESS_KEYS_BIN
-#                   path to the flexaccess-keys binary (v0.0.6 or later) used
+#                   path to the flexaccess-keys binary (v0.2.0 or later) used
 #                   for the ML-DSA-87 authentication keys (default: PATH if it
 #                   is the pinned version, else a download of the pinned
 #                   release)
@@ -291,13 +291,14 @@ resolve_flexaccess_keys_bin "$WORK"
 "$KEYS_BIN" generate-auth-key > "$WORK/client.key"
 "$KEYS_BIN" generate-auth-key > "$WORK/unauthorized.key"
 
-# A public key ID names a key by its SHA-384: mldsa87-sha384: and 64 unpadded
-# base64url characters. Followed, as here, by a comment naming the client, it
+# A public key ID names a key by its SHA-384 and ends in a 4-byte checksum:
+# mldsa87-id: and 70 unpadded base64url characters, the last of which encodes
+# four unused zero bits. Followed, as here, by a comment naming the client, it
 # is an authorized-clients entry.
 AUTHORIZED_CLIENT_ENTRY="$("$KEYS_BIN" show-auth-key --private-key-file "$WORK/client.key") e2e client"
-if [[ ! "$AUTHORIZED_CLIENT_ENTRY" =~ ^mldsa87-sha384:[A-Za-z0-9_-]{64}\ e2e\ client$ ]]; then
+if [[ ! "$AUTHORIZED_CLIENT_ENTRY" =~ ^mldsa87-id:[A-Za-z0-9_-]{69}[AQgw]\ e2e\ client$ ]]; then
     echo "ERROR: generated public key ID has an unexpected format" >&2
-    echo "       (is FLEXACCESS_KEYS_BIN=$KEYS_BIN older than v0.0.6?)" >&2
+    echo "       (is FLEXACCESS_KEYS_BIN=$KEYS_BIN older than v0.2.0?)" >&2
     exit 1
 fi
 log "Authentication keys generated with $("$KEYS_BIN" --version)"

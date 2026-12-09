@@ -4,7 +4,7 @@
 //! Key management is delegated to the
 //! [flexaccess-keys](https://github.com/flexaccessdev/flexaccess-keys)
 //! repository: the `mldsa87-sec:` / `mldsa87-pub:` format, the public key's
-//! SHA-384 as a `mldsa87-sha384:` public key ID or a `SHA384:` server
+//! SHA-384 as a checksummed `mldsa87-id:` public key ID or a `SHA384:` server
 //! fingerprint, key files, authorized-clients parsing, and the key-generation
 //! CLI all live there. The transcript itself — each side signing its
 //! connection's TLS exporter output, on ML-KEM-1024 sessions only — is

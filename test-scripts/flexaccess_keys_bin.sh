@@ -9,7 +9,7 @@
 # its key files and public key IDs are the ones the server reads and
 # its SHA384 fingerprints are the ones the server logs.
 
-FLEXACCESS_KEYS_VERSION="v0.1.0"
+FLEXACCESS_KEYS_VERSION="v0.2.0"
 
 resolve_flexaccess_keys_bin() {
     local work="$1"
@@ -23,15 +23,15 @@ resolve_flexaccess_keys_bin() {
         case "$(uname -s)-$(uname -m)" in
             Linux-x86_64)
                 suffix="linux-amd64"
-                sha256="2b25b0e73e8a68ff170f52d25d9a7cc0ec9179129dae0dd29a2ad308c582e1ff"
+                sha256="c95eabad8e1790e0e8202c5910a0ef12c85aba0f4805f8e45a9173f106ad69b8"
                 ;;
             Linux-aarch64 | Linux-arm64)
                 suffix="linux-arm64"
-                sha256="125cbd4a5b4755203a67409f39dbd888c03971158ec8d703dda7cd72d843dc88"
+                sha256="49b082863fe0b6e9aa2175891a64f3d7e5633cb9d359eab6fd8792cd6077b0b3"
                 ;;
             Darwin-arm64)
                 suffix="macos-arm64"
-                sha256="ab8c208efc7de444faef1ce84df073bc6a7cbb82dbd191bf84d557dc754cb5c2"
+                sha256="236f93b3a0ac4e89fda03d21b2e98d4caaad39179c3cd5e96aae9a93f212323e"
                 ;;
             *)
                 echo "ERROR: no flexaccess-keys release binary for $(uname -s)/$(uname -m); set FLEXACCESS_KEYS_BIN" >&2

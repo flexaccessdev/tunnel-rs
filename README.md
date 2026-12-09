@@ -163,7 +163,7 @@ Prebuilt binaries and `cargo install` alternatives are in its
 
 ```bash
 # 1. On the client machine - generate the private key and print its
-#    public key ID (mldsa87-sha384:...). Send only client.id to the server
+#    public key ID (mldsa87-id:...). Send only client.id to the server
 #    admin.
 flexaccess-keys generate-auth-key --output client.key &&
   flexaccess-keys show-auth-key --private-key-file client.key > client.id
@@ -269,12 +269,12 @@ mkdir -p ~/.config/tunnel-rs
 flexaccess-keys generate-auth-key --output ~/.config/tunnel-rs/client.key
 flexaccess-keys show-auth-key \
   --private-key-file ~/.config/tunnel-rs/client.key
-# stdout: mldsa87-sha384:<64 base64url characters>
+# stdout: mldsa87-id:<70 base64url characters>
 ```
 
-The private key file is compact and self-describing. Only the 32-byte seed is
-stored; each value above it sits on a line of its own, so it can be copied by
-selecting its line:
+The private key file is compact and self-describing. Only the 32-byte seed and
+its checksum are stored; each value above it sits on a line of its own, so it
+can be copied by selecting its line:
 
 ```text
 # ML-DSA-87 authentication key
@@ -283,13 +283,13 @@ selecting its line:
 # Public key ID: to authorize this key, add this line to a server's
 # authorized-clients file, optionally followed by a space and a comment
 # naming the client (such as "alice laptop").
-mldsa87-sha384:<64 base64url characters>
+mldsa87-id:<70 base64url characters>
 #
 # Server fingerprint: if this is a server's key, its clients pin this line.
 SHA384:<64 base64url characters>
 #
 # Private key, keep secret:
-mldsa87-sec:<urlsafe-base64-private-seed>
+mldsa87-sec:<urlsafe-base64-private-seed-and-checksum>
 ```
 
 See the shared repository's
@@ -298,23 +298,24 @@ for the canonical encoding and authorized-clients grammar. To reprint the
 public key ID of a key you already have, use
 `flexaccess-keys show-auth-key`.
 
-Add the client's `mldsa87-sha384:` public key ID to the server's
+Add the client's `mldsa87-id:` public key ID to the server's
 authorized-clients file. It names the client's key by the SHA-384 of its public
-key; the client presents the full key when it connects, and the server accepts
-it when its hash is listed and its signature verifies. Whitespace separates the
-public key ID from an optional comment, which runs to end of line and
-identifies the client in successful-authentication logs:
+key and ends in a checksum, so a mistyped one is refused when the server reads
+the file; the client presents the full key when it connects, and the server
+accepts it when its hash is listed and its signature verifies. Whitespace
+separates the public key ID from an optional comment, which runs to end of line
+and identifies the client in successful-authentication logs:
 
 ```text
 # Blank lines and comment lines are ignored.
-mldsa87-sha384:<64 base64url characters> alice laptop
-mldsa87-sha384:<64 base64url characters> bob workstation
+mldsa87-id:<70 base64url characters> alice laptop
+mldsa87-id:<70 base64url characters> bob workstation
 ```
 
-The `SHA384:` server fingerprint names the same hash with a different prefix, so
-neither can be pasted where the other belongs: a server refuses a `SHA384:` line
-in its authorized-clients file, and a client refuses a `mldsa87-sha384:` public
-key ID as its server fingerprint.
+The `SHA384:` server fingerprint names the same hash with a different prefix and
+no checksum, so neither can be pasted where the other belongs: a server refuses
+a `SHA384:` line in its authorized-clients file, and a client refuses a
+`mldsa87-id:` public key ID as its server fingerprint.
 
 ### Configuration File
 
@@ -400,7 +401,7 @@ secret_file = "./server.key"
 | `--config-stdin` | false | Read JSON config from stdin for automation/IPC (use `-c` for normal usage) |
 | `--allowed-tcp` | - | Allowed TCP networks in CIDR notation (repeatable) |
 | `--allowed-udp` | - | Allowed UDP networks in CIDR notation (repeatable) |
-| `--authorized-clients-file` | required | Path to the authorized-clients file: an SSH-like list of the `mldsa87-sha384:` public key IDs of the clients this server admits. Required unless the list comes from `[iroh].authorized_clients_file` or, with `--config-stdin`, an inline `[iroh].authorized_clients` |
+| `--authorized-clients-file` | required | Path to the authorized-clients file: an SSH-like list of the `mldsa87-id:` public key IDs of the clients this server admits. Required unless the list comes from `[iroh].authorized_clients_file` or, with `--config-stdin`, an inline `[iroh].authorized_clients` |
 | `--auth-key-file` | required | Path to the server's ML-DSA-87 auth key, proved to every client (clients pin its fingerprint, logged at startup). Required unless the key comes from `[iroh].auth_key_file` or, with `--config-stdin`, an inline `[iroh].auth_key` |
 | `--max-sessions` | 100 | Maximum concurrent sessions |
 | `--secret-file` | - | Path to secret key file for persistent server identity |
@@ -467,7 +468,7 @@ secret_file = "./server.key"
 # relay_urls = ["https://relay1.example.com", "https://relay2.example.com"]
 max_sessions = 100
 
-# The clients' mldsa87-sha384: public key IDs, one per line with optional
+# The clients' mldsa87-id: public key IDs, one per line with optional
 # trailing comments
 authorized_clients_file = "/etc/tunnel-rs/authorized_clients"
 
@@ -575,7 +576,7 @@ client_config = {
         "server_node_id": "<SERVER_NODE_ID>",
         "server_fingerprint": "<SERVER_FINGERPRINT>",
         # bare token, or the whole generated key file including its "#" comments
-        "private_key": "mldsa87-sec:<urlsafe base64 private seed>",
+        "private_key": "mldsa87-sec:<urlsafe base64 private seed and checksum>",
         "request_source": "tcp://127.0.0.1:22",
         "target": "127.0.0.1:2222",
     },
@@ -588,11 +589,11 @@ server_config = {
         # whole generated key file including its "#" comments
         "secret": "<base64 server secret key>",
         # the server's auth key: bare token or the whole generated key file
-        "auth_key": "mldsa87-sec:<urlsafe base64 private seed>",
+        "auth_key": "mldsa87-sec:<urlsafe base64 private seed and checksum>",
         # one authorized-clients entry per element, comments and all
         "authorized_clients": [
-            "mldsa87-sha384:<64 base64url characters> alice laptop",
-            "mldsa87-sha384:<64 base64url characters> bob desktop",
+            "mldsa87-id:<70 base64url characters> alice laptop",
+            "mldsa87-id:<70 base64url characters> bob desktop",
         ],
         "allowed_sources": {"tcp": ["127.0.0.0/8"]},
     },
