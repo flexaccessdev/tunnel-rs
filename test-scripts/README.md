@@ -128,7 +128,7 @@ production Cloudflare Tunnel setup that serves the relay over a single TCP port
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `TUNNEL_RS_BIN` | `target/debug/tunnel-rs` | Path to the tunnel-rs binary |
-| `FLEXACCESS_KEYS_BIN` | `flexaccess-keys` on `PATH` if it is the pinned version, else a checksum-verified download of the pinned release | Path to the flexaccess-keys CLI that generates the ML-DSA-87 keys (v0.2.0 or later) |
+| `FLEXACCESS_KEYS_BIN` | `flexaccess-keys` on `PATH` if it is the pinned version, else a checksum-verified download of the pinned release | Path to the flexaccess-keys CLI that generates the ML-DSA-87 keys (v0.3.0 or later) |
 | `READY_TIMEOUT` | `60` | Seconds to wait for each process to become ready |
 | `KEEP_LOGS` | `0` | Set to `1` to keep the temporary log directory for inspection; it contains no secret-bearing configs |
 | `RELAY_URL` | _(unset)_ | Fallback custom relays, whitespace-separated, used **only** when no `--relay-url` flag is given (prefer the flag) |
