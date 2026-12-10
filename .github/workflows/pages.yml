@@ -1,6 +1,11 @@
 name: Deploy install scripts to Pages
 
 on:
+  push:
+    branches: ["main"]
+    paths:
+      - 'install.sh'
+      - 'install.ps1'
   workflow_dispatch:
 
 permissions:
