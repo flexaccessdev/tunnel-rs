@@ -15,7 +15,7 @@ files. This page covers only what is specific to containers, and the manifests i
 > Every example here, including the manifests, uses one immutable reference:
 >
 > ```
-> ghcr.io/flexaccessdev/tunnel-rs:v0.10.2
+> ghcr.io/flexaccessdev/tunnel-rs:v0.10.3
 > ```
 >
 > Change it in one place per deployment and keep client and server on the same
@@ -59,7 +59,7 @@ publishes a port to the host:
 cd container-deploy/docker
 
 # 1. Generate the server key
-docker run --rm ghcr.io/flexaccessdev/tunnel-rs:v0.10.2 \
+docker run --rm ghcr.io/flexaccessdev/tunnel-rs:v0.10.3 \
   generate-server-key > server.key
 
 # 2. Generate the server's auth key and a client auth key on the host with
