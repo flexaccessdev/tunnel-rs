@@ -9,7 +9,7 @@
 # its key files and public key IDs are the ones the server reads and
 # its SHA384 fingerprints are the ones the server logs.
 
-FLEXACCESS_KEYS_VERSION="v0.3.0"
+FLEXACCESS_KEYS_VERSION="v0.3.1"
 
 resolve_flexaccess_keys_bin() {
     local work="$1"
@@ -23,15 +23,15 @@ resolve_flexaccess_keys_bin() {
         case "$(uname -s)-$(uname -m)" in
             Linux-x86_64)
                 suffix="linux-amd64"
-                sha256="ceeb593d8541344729202bdbad9f7f61fd04595c5537471554983135094454ad"
+                sha256="69fd6dba2836c5f7e9f4729f59c5b2fc845179042bf6f4619c88cb8577603353"
                 ;;
             Linux-aarch64 | Linux-arm64)
                 suffix="linux-arm64"
-                sha256="c9177aca66b40e8ae6da964f04343ef5aef92eb308d5fff39f9181c04115395f"
+                sha256="600ccb8c070705223647559474c5d2b2fd5b36d9c99a7a37a21a177972bb698c"
                 ;;
             Darwin-arm64)
                 suffix="macos-arm64"
-                sha256="726d6ed95f03f2d59bd5f5b24434c5660d03d136f1afd6397dc63ee570f4e1d0"
+                sha256="f001cb8363db3bd0974c28883aa24ac10924d745fa0444d4d90cb4c760656660"
                 ;;
             *)
                 echo "ERROR: no flexaccess-keys release binary for $(uname -s)/$(uname -m); set FLEXACCESS_KEYS_BIN" >&2
@@ -39,18 +39,21 @@ resolve_flexaccess_keys_bin() {
                 ;;
         esac
         KEYS_BIN="$work/flexaccess-keys"
-        curl -fsSL -o "$KEYS_BIN" \
-            "https://github.com/flexaccessdev/flexaccess-keys/releases/download/$FLEXACCESS_KEYS_VERSION/flexaccess-keys-$suffix"
+        local archive="$KEYS_BIN.gz"
+        curl -fsSL -o "$archive" \
+            "https://github.com/flexaccessdev/flexaccess-keys/releases/download/$FLEXACCESS_KEYS_VERSION/flexaccess-keys-$suffix.gz"
         if command -v sha256sum >/dev/null 2>&1; then
-            actual="$(sha256sum "$KEYS_BIN" | awk '{print $1}')"
+            actual="$(sha256sum "$archive" | awk '{print $1}')"
         else
-            actual="$(shasum -a 256 "$KEYS_BIN" | awk '{print $1}')"
+            actual="$(shasum -a 256 "$archive" | awk '{print $1}')"
         fi
         if [[ "$actual" != "$sha256" ]]; then
-            echo "ERROR: checksum mismatch for flexaccess-keys-$suffix: expected $sha256, got $actual" >&2
-            rm -f "$KEYS_BIN"
+            echo "ERROR: checksum mismatch for flexaccess-keys-$suffix.gz: expected $sha256, got $actual" >&2
+            rm -f "$archive"
             return 1
         fi
+        gunzip -c "$archive" >"$KEYS_BIN"
+        rm -f "$archive"
         chmod +x "$KEYS_BIN"
     fi
     if ! "$KEYS_BIN" --version >/dev/null; then
