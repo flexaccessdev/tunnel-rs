@@ -182,6 +182,18 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Compress standalone binaries
+        # Each standalone executable ships compressed: .gz on Linux and macOS,
+        # .zip on Windows. Installers and library zips go up as built.
+        working-directory: artifacts
+        run: |
+          for f in tunnel-rs-linux-amd64 tunnel-rs-linux-arm64 tunnel-rs-macos-arm64; do
+            gzip -9 "$f"
+          done
+          if [ -f tunnel-rs-windows-amd64.exe ]; then
+            zip -9 -m tunnel-rs-windows-amd64.zip tunnel-rs-windows-amd64.exe
+          fi
+
       - name: List artifacts
         run: ls -la artifacts/
 
