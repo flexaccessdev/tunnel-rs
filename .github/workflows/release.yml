@@ -122,7 +122,7 @@ jobs:
 
   build-macos:
     needs: setup
-    runs-on: macos-latest
+    runs-on: macvm
 
     steps:
       - uses: actions/checkout@v7
