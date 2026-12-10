@@ -19,7 +19,7 @@ services:
 
   # tunnel-rs server - exposes services to authenticated remote peers
   tunnel-server:
-    image: ghcr.io/flexaccessdev/tunnel-rs:v0.10.3
+    image: ghcr.io/flexaccessdev/tunnel-rs:v0.11.0
     command:
       - server
       # Broad defaults so this file starts on any Docker install. Narrow them to

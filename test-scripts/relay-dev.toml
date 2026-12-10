@@ -14,8 +14,10 @@
 #   iroh-relay --dev -c test-scripts/relay-dev-2.toml
 #   ./test-scripts/run_e2e.sh --relay-url http://localhost:3340 --relay-url http://localhost:3341 --relay-only
 #
-# Verified against iroh-relay 1.0.2. `--dev` ignores TLS-related fields but
-# honors the non-TLS fields below.
+# Verified against iroh-relay 1.7.0. `--dev` turns the HTTPS listener off, but
+# a `[tls]` section is still read and its certificates loaded, so one whose
+# certificate files are missing stops the relay at startup. Leave `[tls]` out
+# of a config for this plain-HTTP setup, as this file does.
 
 # Turn the Prometheus metrics server OFF. By default the relay binds metrics on
 # port 9090, which frequently collides with other services (e.g. Cockpit's web

@@ -19,12 +19,14 @@
 #     the single-TCP-port goal, so leave it off behind Cloudflare Tunnel.)
 #
 # On HTTPS/port behavior: `--dev` force-disables HTTPS even when a [tls]
-# section exists and defaults the port to 3340. Here we get the same plain-HTTP
+# section exists (it still loads that section's certificates, so a [tls] whose
+# certificate files are missing stops the relay at startup) and defaults the
+# port to 3340. Here we get the same plain-HTTP
 # result by not configuring TLS and setting the port explicitly (the non-dev
 # default is port 80). Note the metrics behavior differs too: `--dev` starts the
 # Prometheus metrics server on port 9090, whereas this config disables it below.
 #
-# Verified against iroh-relay 1.0.2.
+# Verified against iroh-relay 1.7.0.
 
 # Bind the plain-HTTP relay on 3340 (the non-dev default is 80). Must match the
 # cloudflared ingress service (http://localhost:3340) and the --relay-url the

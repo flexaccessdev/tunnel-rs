@@ -11,11 +11,11 @@ files. This page covers only what is specific to containers, and the manifests i
 > [!WARNING]
 > **Pin the image tag.** No backward compatibility is provided before 1.0 (see
 > the [project README](../README.md)), so a moving tag like `:latest` — or even
-> the minor tag `:0.10` — can break a working deployment on the next release.
+> the minor tag `:0.11` — can break a working deployment on the next release.
 > Every example here, including the manifests, uses one immutable reference:
 >
 > ```
-> ghcr.io/flexaccessdev/tunnel-rs:v0.10.3
+> ghcr.io/flexaccessdev/tunnel-rs:v0.11.0
 > ```
 >
 > Change it in one place per deployment and keep client and server on the same
@@ -59,7 +59,7 @@ publishes a port to the host:
 cd container-deploy/docker
 
 # 1. Generate the server key
-docker run --rm ghcr.io/flexaccessdev/tunnel-rs:v0.10.3 \
+docker run --rm ghcr.io/flexaccessdev/tunnel-rs:v0.11.0 \
   generate-server-key > server.key
 
 # 2. Generate the server's auth key and a client auth key on the host with
