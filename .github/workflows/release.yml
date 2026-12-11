@@ -161,15 +161,6 @@ jobs:
         if: success() && runner.environment == 'self-hosted'
         run: gha-cargo-cache save release-macos
 
-      - name: Empty the workspace (self-hosted runner)
-        # A self-hosted runner keeps the workspace after the job; the target dir
-        # is in the cache. devtools' claude/github-runners.md, "Cleanup and
-        # concurrent jobs".
-        if: always() && runner.environment == 'self-hosted'
-        run: |
-          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} + ||
-            echo "::warning::could not empty the workspace"
-
   build-windows:
     needs: setup
     if: needs.setup.outputs.is_prerelease == 'false'
