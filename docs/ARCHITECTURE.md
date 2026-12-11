@@ -507,7 +507,9 @@ relay operators forward ciphertext and see only connection metadata. The key
 exchange between tunnel-rs peers is always ML-KEM-1024 — a server refuses a
 classical one — through flexaccess-iroh's crypto provider (aws-lc-rs); its
 [cryptography inventory](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/cryptography.md)
-lists every algorithm and what stays classical (relay TLS). The stack is
+lists every algorithm, relay TLS included (post-quantum, with no classical key
+exchange to fall back to), and what stays classical (iroh's Ed25519 endpoint
+identity, relay certificates). The stack is
 iroh's and identical across tunnel-rs, ezvpn, and flextunnel — see
 [NAT traversal and the QUIC transport](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/nat-traversal-and-transport.md#encryption-stack).
 
