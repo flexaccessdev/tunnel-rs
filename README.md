@@ -727,7 +727,7 @@ tunnel-rs show-server-id --secret-file ./server.key --json
 
 ## Security
 
-- All traffic is encrypted using QUIC/TLS 1.3. Every connection between tunnel-rs peers uses the ML-KEM-1024 key exchange (a server refuses a classical one) and prefers AES-256-GCM; see flexaccess-iroh's [cryptography inventory](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/cryptography.md), which also covers relay TLS (the post-quantum hybrid X25519MLKEM768, with no classical key exchange to fall back to) and what stays classical (iroh's Ed25519 endpoint identity, relay certificates)
+- All traffic is encrypted using QUIC/TLS 1.3. Every connection between tunnel-rs peers uses the ML-KEM-1024 key exchange (a server refuses a classical one) and prefers AES-256-GCM; see flexaccess-iroh's [cryptography inventory](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/cryptography.md), which also covers relay TLS (post-quantum, with no classical key exchange to fall back to) and what stays classical (iroh's Ed25519 endpoint identity, relay certificates)
 - The EndpointId is a public key that addresses the server; authentication does not rest on it
 - The QUIC ALPN is a fixed value (`mf/4`) shared by all peers; access control is handled by mutual ML-DSA-87 public-key authentication.
 - Immediately after the QUIC connection, on a dedicated auth stream, the server proves the key the client pinned by fingerprint, and only then does the client prove its own. Each side signs the connection's TLS exporter output, so a proof verifies on that connection only and cannot be replayed or relayed onto another; both sides refuse a proof made over a session that is not ML-KEM-1024. The client authentication key is independent of the ephemeral iroh client identity.
@@ -811,12 +811,11 @@ none is reachable, or when the endpoint does not come online in time even though
 some relay answered its probe (the exact rules are in the
 [startup probe policy](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/relays-and-address-lookup.md#custom-relay-validation-the-per-relay-startup-probe)).
 
-A relay reached over TLS (an `https://` URL) must also speak a post-quantum key
-exchange, ML-KEM-1024 or the hybrid X25519MLKEM768: tunnel-rs offers no
-classical one. iroh-relay serving its own TLS offers the hybrid since 1.7.0, and
-Cloudflare's edge does by default; any other TLS front needs one of the two. A
-plain `http://` relay, such as a local dev relay, has no TLS and is unaffected.
-See
+A relay reached over TLS must also speak a post-quantum key exchange,
+ML-KEM-1024 or the hybrid X25519MLKEM768: tunnel-rs offers no classical one.
+iroh-relay serving its own TLS offers the hybrid since 1.7.0, and Cloudflare's
+edge does by default; any other TLS front needs one of the two. A plain
+`http://` relay, such as a local dev relay, has no TLS and is unaffected. See
 [TLS requirements for HTTPS relays](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/cryptography.md#tls-requirements-for-https-relays)
 for the requirement, and
 [production relay with TLS](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/self-hosting.md#production-relay-with-tls)
