@@ -408,7 +408,7 @@ secret_file = "./server.key"
 | `--relay-url` | public | Custom relay server URLs, repeatable: one or more unique URLs (a repeated one is ignored). One works (reduced-redundancy mode, no failover); with two or more the server fails over at runtime onto one that still works. Startup fails if no relay is reachable, or if the endpoint does not come online in time (see the [startup probe policy](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/relays-and-address-lookup.md#custom-relay-validation-the-per-relay-startup-probe)) |
 | `--relay-auth-token` | - | Shared bearer token for the custom relays; requires `--relay-url`, every one `https://` or `wss://`, or `http://` or `ws://` on this machine (a loopback address or `localhost`) |
 | `--relay-quic-addr-discovery` | true | Whether the custom relays serve QUIC address discovery, all or none; requires `--relay-url`. Set `false` for relays behind a Cloudflare Tunnel or another HTTP-only front, which otherwise delay startup by up to 3 s (see [QUIC address discovery on custom relays](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/relays-and-address-lookup.md#quic-address-discovery-on-custom-relays)) |
-| `--relay-only` | false | Force all traffic through the relays (CLI-only; not supported in config files) |
+| `--relay-only` | false | For testing: force all traffic through the relays, custom or default (the default public ones are rate-limited). CLI-only; not supported in config files |
 
 **Environment variables** (for containers and automation scripts):
 
@@ -434,7 +434,7 @@ secret_file = "./server.key"
 | `--relay-url` | public | Custom relay server URLs, repeatable; must match the server's list. Startup fails if no relay is reachable, or if the endpoint does not come online in time (see the [startup probe policy](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/relays-and-address-lookup.md#custom-relay-validation-the-per-relay-startup-probe)) |
 | `--relay-auth-token` | - | Shared bearer token for the custom relays; requires `--relay-url`, every one `https://` or `wss://`, or `http://` or `ws://` on this machine (a loopback address or `localhost`) |
 | `--relay-quic-addr-discovery` | true | Whether the custom relays serve QUIC address discovery, all or none; requires `--relay-url`. Set `false` for relays behind a Cloudflare Tunnel or another HTTP-only front, which otherwise delay startup by up to 3 s (see [QUIC address discovery on custom relays](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/relays-and-address-lookup.md#quic-address-discovery-on-custom-relays)) |
-| `--relay-only` | false | Force all traffic through the relays (CLI-only; not supported in config files) |
+| `--relay-only` | false | For testing: force all traffic through the relays, custom or default (the default public ones are rate-limited). CLI-only; not supported in config files |
 
 **Environment variables** (for containers and automation scripts):
 
@@ -822,8 +822,10 @@ for the requirement, and
 for how to check a relay against it.
 
 The one tunnel-rs-specific knob is `--relay-only`, which forces every byte
-through the relays instead of attempting direct paths. It is **CLI-only** and not
-accepted in config files, to avoid accidental activation.
+through the relays instead of attempting direct paths. It is meant for testing
+the relay path and works with custom relays or the default public ones, which are
+rate-limited. It is **CLI-only** and not accepted in config files, to avoid
+accidental activation.
 
 ## License
 

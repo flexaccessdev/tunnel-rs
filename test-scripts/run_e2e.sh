@@ -69,7 +69,7 @@ Options:
                     Custom relays disable internet discovery automatically.
                     May also be given as --relay-url=URL.
   --relay-only      Force all traffic through the relays, disabling direct P2P.
-                    Requires --relay-url.
+                    Works on the default relays and on custom ones.
   --relay-quic-addr-discovery BOOL
                     Whether the custom relays serve QUIC address discovery
                     (true or false; unset keeps the default, true). The server
@@ -135,10 +135,6 @@ if [[ ${#RELAY_URLS[@]} -eq 0 && -n "${RELAY_URL:-}" ]]; then
     read -r -a RELAY_URLS <<<"$RELAY_URL"
 fi
 
-if [[ "$RELAY_ONLY" == "1" && ${#RELAY_URLS[@]} -eq 0 ]]; then
-    echo "ERROR: --relay-only requires --relay-url" >&2
-    exit 2
-fi
 if [[ "$RELAY_QAD_SET" == "1" && ${#RELAY_URLS[@]} -eq 0 ]]; then
     echo "ERROR: --relay-quic-addr-discovery requires --relay-url" >&2
     exit 2

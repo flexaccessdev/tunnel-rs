@@ -100,7 +100,8 @@ enum Command {
         #[arg(long, value_name = "BOOL")]
         relay_quic_addr_discovery: Option<bool>,
 
-        /// Force all connections through the relay servers (disables direct P2P).
+        /// For testing: force all connections through the relay servers
+        /// (disables direct P2P). The default public relays are rate-limited.
         #[arg(long)]
         relay_only: bool,
 
@@ -165,7 +166,8 @@ enum Command {
         #[arg(long, value_name = "BOOL")]
         relay_quic_addr_discovery: Option<bool>,
 
-        /// Force all connections through the relay servers (disables direct P2P).
+        /// For testing: force all connections through the relay servers
+        /// (disables direct P2P). The default public relays are rate-limited.
         #[arg(long)]
         relay_only: bool,
 

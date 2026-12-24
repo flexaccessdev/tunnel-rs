@@ -12,9 +12,9 @@ license = "MIT"
 iroh = { version = "1.7.0", default-features = false, features = ["metrics", "fast-apple-datapath", "portmapper", "tls-aws-lc-rs"] }
 # Shared iroh transport layer (RelayConfig + per-relay probe, endpoint
 # build, in-place home-relay failover, the ML-KEM-1024 TLS provider and the
-# mutual ML-DSA-87 auth transcript). `mdns` adds local-network discovery to
-# every endpoint (dropped again under --relay-only).
-flexaccess-iroh = { git = "https://github.com/flexaccessdev/flexaccess-iroh", tag = "v0.4.2", features = ["mdns"] }
+# mutual ML-DSA-87 auth transcript). `mdns` compiles in local-network discovery,
+# which src/iroh_mode/endpoint.rs turns on except under --relay-only.
+flexaccess-iroh = { git = "https://github.com/flexaccessdev/flexaccess-iroh", tag = "v0.5.0", features = ["mdns"] }
 # The congestion-controller configs handed to iroh; must be the noq-proto
 # release iroh itself builds against. Its default features would pull in ring.
 noq-proto = { version = "1.7.0", default-features = false }
