@@ -250,6 +250,32 @@ wait_for_log_count() {
     return 1
 }
 
+# Wait until n0's lookup server has the endpoint's record with its home relay,
+# or time out after $2 secs. Asks for the signed record over HTTPS instead of
+# resolving the DNS name the client will look up: a query made too early would
+# leave its NXDOMAIN in the local resolver's cache.
+wait_for_published_relay() {
+    python3 - "$1" "$2" <<'PY'
+import base64, sys, time, urllib.request
+endpoint_id, timeout = sys.argv[1], int(sys.argv[2])
+z32 = base64.b32encode(bytes.fromhex(endpoint_id)).decode().rstrip("=").translate(
+    str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", "ybndrfg8ejkmcpqxot1uwisza345h769")
+)
+url = f"https://dns.iroh.link/pkarr/{z32}"
+deadline = time.monotonic() + timeout
+while (left := deadline - time.monotonic()) > 0:
+    try:
+        with urllib.request.urlopen(url, timeout=min(5, left)) as response:
+            if b"relay=" in response.read():
+                sys.exit(0)
+            last = "the record has no relay"
+    except OSError as error:
+        last = error
+    time.sleep(0.5)
+sys.exit(f"ERROR: timed out after {timeout}s waiting for {url} ({last})")
+PY
+}
+
 # ---------------------------------------------------------------------------
 # Allocate free localhost ports (kept bound until the picker exits to minimise
 # collisions between the four).
@@ -403,6 +429,12 @@ log "Starting tunnel-rs server..."
 start_tunnel server "$SERVER_CONFIG" "$WORK/server.log"
 unset SERVER_CONFIG
 wait_for_log "$WORK/server.log" "Waiting for clients to connect" "$READY_TIMEOUT"
+if [[ "$RELAY_ONLY" == "1" && ${#RELAY_URLS[@]} -eq 0 ]]; then
+    # Clients have no mDNS and no relay hints here, only the server's published
+    # record, and the server is ready before that is up.
+    log "Waiting for the server's record on dns.iroh.link..."
+    wait_for_published_relay "$ENDPOINT_ID" "$READY_TIMEOUT"
+fi
 
 # Clients pin the fingerprint the server logs for its auth key: SHA384: and
 # 64 base64url characters, the same one flexaccess-keys prints for the key file.
