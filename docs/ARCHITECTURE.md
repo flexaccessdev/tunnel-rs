@@ -46,7 +46,7 @@ graph TB
     style A fill:#4CAF50
 ```
 
-Relay-only is a CLI-only flag that forces connections through relay servers instead of attempting direct connections. It is intended for testing or special scenarios and is not supported in config files to avoid accidental activation. See `tunnel-rs --help` for usage.
+Relay-only is a CLI-only flag that forces connections through relay servers instead of attempting direct connections. It is intended for testing, works with custom relays or the (rate-limited) default ones, and is not supported in config files to avoid accidental activation. See `tunnel-rs --help` for usage.
 
 ### Core Components
 
@@ -291,8 +291,8 @@ once in
 In short: `RelayConfig` (from the shared
 [flexaccess-iroh](https://github.com/flexaccessdev/flexaccess-iroh) crate, which
 is that design as code) resolves the raw config once into `Default` or `Custom`,
-and that single choice decides both the relay map and whether n0 internet
-discovery runs. Discovery is not independently configurable. A custom relay set
+which selects the relay map. tunnel-rs lets the same choice decide whether n0
+internet discovery runs, and does not expose discovery as a setting. A custom relay set
 holds one or more unique relays (a repeated URL is ignored); a single one runs in
 reduced-redundancy mode, with a startup warning and no failover, which takes two
 or more unique relays and only moves onto one that still works. The endpoint binds with every custom
@@ -304,7 +304,8 @@ passed; see the shared
 [startup probe policy](https://github.com/flexaccessdev/flexaccess-iroh/blob/main/docs/relays-and-address-lookup.md#custom-relay-validation-the-per-relay-startup-probe)
 for the exact rules. `src/iroh_mode/endpoint.rs` layers only what
 is tunnel-rs's onto the shared builder: the `mf/4` ALPN, the transport tuning,
-`--relay-only`, and the sequential relay dial.
+when internet discovery and mDNS are on, `--relay-only`, and the sequential
+relay dial.
 
 With custom relays the server also runs the shared home-relay failover
 (`flexaccess_iroh::relay_failover`, selected alongside the accept loop in
@@ -332,7 +333,7 @@ graph TB
         C -->|No| E[Default relay map<br/>n0 DNS lookup ON<br/>pkarr publish if persistent identity]
         D2 --> F{Relay Only? (CLI-only)}
         E --> F
-        F -->|Yes| G[Clear IP transports<br/>no address lookup at all]
+        F -->|Yes| G[No IP transports<br/>mDNS OFF]
         F -->|No| H[Keep IP + relay transports<br/>enable mDNS]
         G --> L[Build + bind Endpoint]
         H --> L

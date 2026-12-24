@@ -16,9 +16,9 @@ src/secret.rs), which stays in tunnel-rs.
 The iroh transport layer shared with ezvpn and flextunnel — relays and address
 lookup, the per-relay startup probe, relay auth tokens, relay self-hosting — is
 documented once in https://github.com/flexaccessdev/flexaccess-iroh/tree/main/docs. Do
-not duplicate it in this repo; update it there and link to it. tunnel-rs is the
-reference program for relay-only setups, so relay-only behavior changes should be
-reflected there too.
+not duplicate it in this repo; update it there and link to it. Those docs name no
+application: what tunnel-rs itself sets or exposes (`--relay-only`, when
+discovery and mDNS are on) is documented here, never there.
 
 That shared layer's code — `RelayConfig` and the relay probe, endpoint building,
 the in-place home-relay failover — lives in the `flexaccess-iroh` crate

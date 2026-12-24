@@ -12,7 +12,7 @@ use crate::error::TunnelError;
 use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use flexaccess_iroh::endpoint::{
-    CreatedEndpoint, EndpointOptions, PendingCloses, create_endpoint, endpoint_builder,
+    CreatedEndpoint, Discovery, EndpointOptions, PendingCloses, create_endpoint, endpoint_builder,
 };
 use futures::StreamExt;
 use iroh::{
@@ -111,26 +111,11 @@ pub fn secret_to_endpoint_id(secret: &SecretKey) -> EndpointId {
     secret.public()
 }
 
-/// Validate that relay-only mode is used correctly.
-///
-/// Relay-only is meaningless against the rate-limited default relays, so it
-/// requires custom relays.
-pub fn validate_relay_only(relay_only: bool, relay_config: &RelayConfig) -> Result<()> {
-    if relay_only && !relay_config.is_custom() {
-        anyhow::bail!(
-            "--relay-only requires custom relays (--relay-url).\n\
-            The default public relay is rate-limited and cannot be used for relay-only mode."
-        );
-    }
-
-    Ok(())
-}
-
 /// Log relay-only mode; the relay set itself is logged by the shared
 /// creation path.
 fn log_relay_only(relay_only: bool) {
     if relay_only {
-        info!("Relay-only mode: all traffic will go through the relay server");
+        info!("Relay-only mode (for testing): all traffic will go through the relay server");
     }
 }
 
@@ -208,27 +193,53 @@ fn build_quic_transport_config(tuning: &TransportTuning) -> Result<QuicTransport
     Ok(transport_config.build())
 }
 
-/// The shared base builder with tunnel-rs's QUIC transport tuning.
+/// What tunnel-rs decides about its endpoints. `discovery` is what the role
+/// does wherever a kind of discovery is on: the server, with its persistent
+/// identity, publishes; the client, with an ephemeral one, only looks up.
 ///
-/// Internet discovery follows the relay mode and `publish_address` (a
-/// persistent identity publishes to n0 pkarr on the default relays; an
-/// ephemeral client never advertises itself); mDNS is on unless `relay_only`,
-/// which drops the direct IP transports and every address lookup so the
-/// endpoint is reachable *only* over the configured relays — what makes
-/// tunnel-rs the reference for exercising a self-hosted relay end to end.
+/// Internet discovery is on with the default relays only: with custom ones the
+/// client attaches relay hints instead (see [`connect_to_server`]). mDNS is on
+/// unless `relay_only`, which has no direct path for it to find.
+///
+/// `relay_only` is for testing the relay path, and works with either kind of
+/// relays. On the default ones internet discovery stays on, since the client
+/// has no other way to learn the server's relay; with custom ones the endpoint
+/// depends on the configured relays alone — what makes tunnel-rs the reference
+/// for exercising a self-hosted relay end to end.
+fn endpoint_options(
+    relay_config: &RelayConfig,
+    relay_only: bool,
+    discovery: Discovery,
+    transport_config: QuicTransportConfig,
+) -> EndpointOptions {
+    EndpointOptions {
+        transport_config,
+        direct_paths: !relay_only,
+        internet_discovery: if relay_config.is_custom() {
+            Discovery::Off
+        } else {
+            discovery
+        },
+        mdns: if relay_only {
+            Discovery::Off
+        } else {
+            discovery
+        },
+    }
+}
+
+/// The shared base builder with tunnel-rs's [`endpoint_options`] and QUIC
+/// transport tuning.
 fn base_builder(
     relay_config: &RelayConfig,
     relay_only: bool,
-    publish_address: bool,
+    discovery: Discovery,
     tuning: &TransportTuning,
 ) -> Result<EndpointBuilder> {
+    let transport_config = build_quic_transport_config(tuning)?;
     Ok(endpoint_builder(
         relay_config,
-        EndpointOptions {
-            transport_config: build_quic_transport_config(tuning)?,
-            publish_address,
-            relay_only,
-        },
+        endpoint_options(relay_config, relay_only, discovery, transport_config),
     ))
 }
 
@@ -240,9 +251,14 @@ fn server_builder(
     secret: SecretKey,
     tuning: &TransportTuning,
 ) -> Result<EndpointBuilder> {
-    Ok(base_builder(relay_config, relay_only, true, tuning)?
-        .alpns(vec![TUNNEL_ALPN.to_vec()])
-        .secret_key(secret))
+    Ok(base_builder(
+        relay_config,
+        relay_only,
+        Discovery::LookupAndPublish,
+        tuning,
+    )?
+    .alpns(vec![TUNNEL_ALPN.to_vec()])
+    .secret_key(secret))
 }
 
 /// Create the server endpoint with its persistent identity.
@@ -292,7 +308,7 @@ pub async fn create_client_endpoint(
     let closes = PendingCloses::new();
     let CreatedEndpoint { endpoint, .. } = create_endpoint(
         relay_config,
-        base_builder(relay_config, relay_only, false, tuning)?,
+        base_builder(relay_config, relay_only, Discovery::Lookup, tuning)?,
         &closes,
     )
     .await
@@ -310,8 +326,9 @@ pub async fn create_client_endpoint(
 /// configured relay and the handshake succeeds via whichever one the server is
 /// homed on, while it still attempts hole punching for direct P2P.
 ///
-/// Under `relay_only` there is no direct path to fall back on, so the relays are
-/// tried one at a time instead — a dead relay fails fast and the next is dialed.
+/// Under `relay_only` there is no direct path to fall back on, so custom relays
+/// are tried one at a time instead — a dead relay fails fast and the next is
+/// dialed. On the default relays the server is resolved by endpoint ID as usual.
 pub async fn connect_to_server(
     endpoint: &Endpoint,
     server_id: EndpointId,
@@ -322,7 +339,7 @@ pub async fn connect_to_server(
     info!("Connecting to server {}...", server_id);
     let relay_urls = relay_config.custom_urls();
 
-    if relay_only {
+    if relay_only && relay_config.is_custom() {
         // Try each relay URL until one works
         let mut last_error = None;
         for relay_url in relay_urls {
@@ -466,7 +483,6 @@ mod tests {
     use super::*;
 
     const RELAY: &str = "https://relay.example.com./";
-    const RELAY2: &str = "https://relay2.example.com./";
 
     #[test]
     fn secret_key_headers_and_blank_lines_are_skipped() {
@@ -500,17 +516,28 @@ mod tests {
     }
 
     #[test]
-    fn relay_only_requires_custom_relays() {
-        let err = validate_relay_only(true, &RelayConfig::Default)
-            .expect_err("relay-only without custom relays must be rejected");
-        assert!(
-            err.to_string().contains("--relay-only requires"),
-            "unexpected error: {err}"
-        );
-        let custom = RelayConfig::from_urls(&[RELAY.to_string(), RELAY2.to_string()]).unwrap();
-        assert!(validate_relay_only(true, &custom).is_ok());
-        let single = RelayConfig::from_urls(&[RELAY.to_string()]).unwrap();
-        assert!(validate_relay_only(true, &single).is_ok());
-        assert!(validate_relay_only(false, &RelayConfig::Default).is_ok());
+    fn discovery_follows_the_relays_and_relay_only() {
+        let custom = RelayConfig::from_urls(&[RELAY.to_string()]).unwrap();
+        for role in [Discovery::Lookup, Discovery::LookupAndPublish] {
+            // (relays, relay_only) -> (direct paths, internet discovery, mDNS)
+            for (relays, relay_only, expected) in [
+                (&RelayConfig::Default, false, (true, role, role)),
+                (&RelayConfig::Default, true, (false, role, Discovery::Off)),
+                (&custom, false, (true, Discovery::Off, role)),
+                (&custom, true, (false, Discovery::Off, Discovery::Off)),
+            ] {
+                let options =
+                    endpoint_options(relays, relay_only, role, QuicTransportConfig::default());
+                assert_eq!(
+                    (
+                        options.direct_paths,
+                        options.internet_discovery,
+                        options.mdns
+                    ),
+                    expected,
+                    "{relays:?}, relay_only: {relay_only}"
+                );
+            }
+        }
     }
 }

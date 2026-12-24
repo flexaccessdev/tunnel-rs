@@ -104,7 +104,7 @@ use crate::auth::{
 
 use crate::iroh_mode::endpoint::{
     RelayConfig, TUNNEL_ALPN, connect_to_server, create_client_endpoint, create_server_endpoint,
-    validate_relay_only, watch_connection_paths,
+    watch_connection_paths,
 };
 use crate::iroh_mode::helpers::{
     bridge_streams, forward_stream_to_udp_client, forward_stream_to_udp_server,
@@ -171,8 +171,6 @@ pub async fn run_multi_source_server(config: MultiSourceServerConfig) -> Result<
     if config.authorized_clients.is_empty() {
         anyhow::bail!("At least one client must be listed among the server's authorized clients.");
     }
-
-    validate_relay_only(relay_only, &config.relay_config)?;
 
     log::info!("Multi-Source Tunnel - Server Mode");
     log::info!("==================================");
@@ -738,8 +736,6 @@ fn is_auth_error(error: &anyhow::Error) -> bool {
 /// Authentication is done via dedicated auth stream immediately after connection.
 pub async fn run_multi_source_client(config: MultiSourceClientConfig) -> Result<()> {
     let relay_only = config.relay_only;
-
-    validate_relay_only(relay_only, &config.relay_config)?;
 
     // Validate source format
     let is_tcp = config.source.starts_with("tcp://");

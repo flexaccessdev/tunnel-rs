@@ -71,7 +71,7 @@ iroh discovery server (no relay override).
 | Flag | Meaning |
 |------|---------|
 | `--relay-url URL` | Custom relay URL for both sides (**repeatable**; one alone runs in reduced-redundancy mode, with no failover). Custom relays disable internet discovery automatically; clients reach the server through relay hints. Also accepts `--relay-url=URL`. |
-| `--relay-only` | Force all traffic through the relays, disabling direct P2P. Requires `--relay-url`. |
+| `--relay-only` | Force all traffic through the relays, disabling direct P2P. Works on the default relays and on custom ones. |
 | `--relay-quic-addr-discovery BOOL` | Whether the custom relays serve QUIC address discovery (`true`/`false`; unset keeps the default, `true`). The server and TCP client get it in their config, the UDP client as the CLI flag, and the script checks each endpoint applied it. Set `false` for relays that do not serve it, such as the local dev relays below: left on, each endpoint waits out iroh's 3 s probe timeout. Requires `--relay-url`. |
 | `-h`, `--help` | Show help and exit. |
 
@@ -87,7 +87,10 @@ Examples:
 # A single custom relay (reduced-redundancy mode)
 ./test-scripts/run_e2e.sh --relay-url https://r1.example.com
 
-# Relay-only e2e (no direct P2P; requires custom relays)
+# Relay-only e2e (no direct P2P) on the default public relays
+./test-scripts/run_e2e.sh --relay-only
+
+# Relay-only e2e on custom relays
 ./test-scripts/run_e2e.sh --relay-url https://r1.example.com --relay-url https://r2.example.com --relay-only
 ```
 
@@ -95,8 +98,8 @@ Exit code is `0` when both TCP and UDP round trips pass, non-zero otherwise.
 
 ### Running local relays for offline relay-only tests
 
-`--relay-only` needs reachable custom relays. One is enough (reduced-redundancy
-mode); to run fully offline with the redundant setup, start two local `iroh-relay` instances
+Without internet access, `--relay-only` needs reachable custom relays. One is
+enough (reduced-redundancy mode); to run fully offline with the redundant setup, start two local `iroh-relay` instances
 in dev mode using the bundled configs (`relay-dev.toml` on port 3340 and
 `relay-dev-2.toml` on port 3341; both disable the metrics server so it won't
 collide with port 9090):
